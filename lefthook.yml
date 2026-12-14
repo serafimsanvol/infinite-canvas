@@ -1,0 +1,25 @@
+pre-commit:
+  parallel: true
+  commands:
+    lint:
+      glob: '*.{ts,mts,cts,js,mjs,cjs}'
+      run: ./node_modules/.bin/oxlint --tsconfig=./tsconfig.typecheck.json --type-aware --deny-warnings --no-error-on-unmatched-pattern {staged_files}
+    format:
+      glob: '*.{ts,mts,cts,js,mjs,cjs,json,yml,yaml,html,css,md}'
+      run: ./node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+    typecheck:
+      glob: '*.ts'
+      run: ./node_modules/.bin/tsc -p tsconfig.typecheck.json --noEmit
+
+commit-msg:
+  commands:
+    conventional:
+      run: |
+        msg=$(head -n 1 {1})
+        pattern='^(feat|fix|chore|docs|refactor|test|ci|perf|build|style|revert)(\([a-z0-9._/-]+\))?!?: .{1,72}$'
+        if ! printf '%s\n' "$msg" | grep -Eq "$pattern"; then
+          printf 'Invalid commit message: "%s"\n' "$msg" >&2
+          printf 'Expected Conventional Commits: <type>[optional (scope)][!]: <description> (max 72 chars)\n' >&2
+          printf 'Types: feat, fix, chore, docs, refactor, test, ci, perf, build, style, revert\n' >&2
+          exit 1
+        fi
