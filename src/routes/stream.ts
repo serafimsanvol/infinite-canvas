@@ -5,12 +5,7 @@ import type { AppConfig } from '../config.ts';
 import type { SseHub } from '../realtime/sse.ts';
 import { viewportBoundsSchema } from '../redis/coords.ts';
 
-const INT_STRING_RE = /^(?:0|-?[1-9]\d*)$/;
-
-const queryIntSchema = z
-  .string()
-  .refine((val) => INT_STRING_RE.test(val), { message: 'Expected integer' })
-  .transform((val) => Number(val));
+const queryIntSchema = z.string().trim().min(1).pipe(z.coerce.number());
 
 const streamQuerySchema = z
   .object({

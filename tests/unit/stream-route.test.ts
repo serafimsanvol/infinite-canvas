@@ -170,7 +170,8 @@ describe('/api/stream routes', () => {
     const urls = [
       `${baseUrl}/api/stream`,
       `${baseUrl}/api/stream?minCx=0&maxCx=0&minCy=0`,
-      `${baseUrl}/api/stream?minCx=01&maxCx=0&minCy=0&maxCy=0`,
+      `${baseUrl}/api/stream?minCx=&maxCx=0&minCy=0&maxCy=0`,
+      `${baseUrl}/api/stream?minCx=abc&maxCx=0&minCy=0&maxCy=0`,
       `${baseUrl}/api/stream?minCx=1.5&maxCx=2&minCy=0&maxCy=0`,
       `${baseUrl}/api/stream?minCx=2&maxCx=1&minCy=0&maxCy=0`,
       `${baseUrl}/api/stream?minCx=0&maxCx=5&minCy=0&maxCy=6`,

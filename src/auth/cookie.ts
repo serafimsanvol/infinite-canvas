@@ -1,11 +1,12 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import { z } from 'zod';
 import type { AppConfig } from '../config.ts';
 
 export const PLAYER_COOKIE_NAME = 'player_id';
-export const PLAYER_COOKIE_MAX_AGE_SECONDS = 31_536_000;
+export const PLAYER_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
-const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const uuidV4Schema = z.uuid({ version: 'v4' });
 
 function computeSignature(playerId: string, secret: string): Buffer {
   return createHmac('sha256', secret).update(playerId).digest();
@@ -24,7 +25,7 @@ export function verifySignedPlayerId(token: string, secret: string): string | nu
 
   const playerId = token.slice(0, dotIndex);
   const sig = token.slice(dotIndex + 1);
-  if (!UUID_V4_RE.test(playerId) || sig.length === 0) {
+  if (!uuidV4Schema.safeParse(playerId).success || sig.length === 0) {
     return null;
   }
 

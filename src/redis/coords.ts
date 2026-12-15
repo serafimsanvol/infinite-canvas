@@ -58,22 +58,19 @@ export const viewportBoundsSchema = z
 
 export type ViewportBounds = z.output<typeof viewportBoundsSchema>;
 
-const CHUNK_ID_RE = /^(?:0|-?[1-9]\d*):(?:0|-?[1-9]\d*)$/;
-
 const chunkIdSchema = z.string().refine(
   (value) => {
-    if (!CHUNK_ID_RE.test(value)) {
+    const parts = value.split(':');
+    if (parts.length !== 2) {
       return false;
     }
-    const sep = value.indexOf(':');
-    const cx = Number(value.slice(0, sep));
-    const cy = Number(value.slice(sep + 1));
-    return (
-      cx >= CHUNK_COORD_MIN &&
-      cx <= CHUNK_COORD_MAX &&
-      cy >= CHUNK_COORD_MIN &&
-      cy <= CHUNK_COORD_MAX
-    );
+    const [rawCx, rawCy] = parts;
+    if (!rawCx || !rawCy) {
+      return false;
+    }
+    const cx = chunkCoordSchema.safeParse(Number(rawCx));
+    const cy = chunkCoordSchema.safeParse(Number(rawCy));
+    return cx.success && cy.success && `${cx.data}:${cy.data}` === value;
   },
   { message: 'Invalid chunk coordinate key' },
 );
