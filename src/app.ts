@@ -5,6 +5,7 @@ import type { AppConfig } from './config.ts';
 import { MAX_JSON_BODY_BYTES } from './constants.ts';
 import type { Logger } from './logger.ts';
 import { createErrorHandler, createRequestLogger } from './middleware.ts';
+import { createSseHub, type SseHub } from './realtime/sse.ts';
 import { createApiRouter } from './routes/index.ts';
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
@@ -13,16 +14,21 @@ export interface AppDeps {
   config: AppConfig;
   logger: Logger;
   redis: Redis;
+  sseHub?: SseHub;
   publicDir?: string;
 }
 
 export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  const sseHub = deps.sseHub ?? createSseHub(deps.logger);
 
   app.use(createRequestLogger(deps.logger));
   app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
-  app.use('/api', createApiRouter({ config: deps.config, logger: deps.logger, redis: deps.redis }));
+  app.use(
+    '/api',
+    createApiRouter({ config: deps.config, logger: deps.logger, redis: deps.redis, sseHub }),
+  );
 
   app.use(
     express.static(deps.publicDir ?? DEFAULT_PUBLIC_DIR, {
