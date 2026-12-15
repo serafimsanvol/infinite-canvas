@@ -1,4 +1,4 @@
-import { fetchChunks, postPixel } from './api.js';
+import { ApiError, fetchChunks, openPixelStream, postPixel } from './api.js';
 import {
   chunkKey,
   decodeBase64Chunk,
@@ -30,12 +30,16 @@ const renderer = createRenderer(canvas);
 /** @type {Map<string, Uint8Array>} */
 const chunks = new Map();
 /** @type {Map<string, number>} */
+const chunkVersions = new Map();
+/** @type {Map<string, number>} */
 const pendingWrites = new Map();
 
 let selectedColor = DEFAULT_COLOR;
 /** @type {{ x: number; y: number } | null} */
 let hoveredPixel = null;
 let writeSeq = 0;
+/** @type {number | null} */
+let cooldownTimer = null;
 
 const toolbar = initToolbar({
   paletteEl,
@@ -55,18 +59,76 @@ function getErrorMessage(err) {
   return err instanceof Error ? err.message : 'unknown error';
 }
 
-async function loadChunks() {
-  toolbar.setStatus('Loading...');
-  try {
-    const payloadChunks = await fetchChunks(renderer.visibleBounds);
-    for (const chunk of payloadChunks) {
-      chunks.set(chunkKey(chunk.cx, chunk.cy), decodeBase64Chunk(chunk.data));
+function clearCooldownTimer() {
+  if (cooldownTimer !== null) {
+    clearInterval(cooldownTimer);
+    cooldownTimer = null;
+  }
+}
+
+function showCooldownCountdown(durationMs, isError) {
+  clearCooldownTimer();
+  if (durationMs <= 0) {
+    return;
+  }
+
+  const deadline = performance.now() + durationMs;
+  const tick = () => {
+    const remainingMs = deadline - performance.now();
+    if (remainingMs <= 0) {
+      clearCooldownTimer();
+      toolbar.setStatus('');
+      return;
     }
-    toolbar.setStatus('');
+    toolbar.setStatus(`Cooldown: ${(remainingMs / 1000).toFixed(1)}s`, isError);
+  };
+
+  tick();
+  cooldownTimer = setInterval(tick, 100);
+}
+
+function buildKnownVersions() {
+  /** @type {Record<string, number>} */
+  const known = {};
+  for (const [key, ver] of chunkVersions) {
+    known[key] = ver;
+  }
+  return known;
+}
+
+async function loadChunks() {
+  if (chunkVersions.size === 0) {
+    toolbar.setStatus('Loading...');
+  }
+  try {
+    const payloadChunks = await fetchChunks(renderer.visibleBounds, buildKnownVersions());
+    for (const chunk of payloadChunks) {
+      const key = chunkKey(chunk.cx, chunk.cy);
+      chunks.set(key, decodeBase64Chunk(chunk.data));
+      chunkVersions.set(key, chunk.ver);
+    }
+    if (cooldownTimer === null) {
+      toolbar.setStatus('');
+    }
     redraw();
   } catch (err) {
     toolbar.setStatus(`Load failed: ${getErrorMessage(err)}`, true);
   }
+}
+
+function applyLivePixel(event) {
+  const key = chunkKey(event.cx, event.cy);
+  const currentVer = chunkVersions.get(key) ?? 0;
+  if (event.ver <= currentVer) {
+    return;
+  }
+
+  const { lx, ly } = pixelToChunk(event.x, event.y);
+  const buf = getOrCreateChunk(chunks, event.cx, event.cy);
+  setPixelColor(buf, lx, ly, event.color);
+  chunkVersions.set(key, event.ver);
+  pendingWrites.delete(`${event.x},${event.y}`);
+  redraw();
 }
 
 async function paintPixel(x, y, color) {
@@ -78,17 +140,23 @@ async function paintPixel(x, y, color) {
   pendingWrites.set(pixelId, seq);
 
   setPixelColor(buf, lx, ly, color);
-  toolbar.setStatus('');
   redraw();
 
   try {
-    await postPixel(x, y, color);
+    const result = await postPixel(x, y, color);
+    if (typeof result.cooldownMs === 'number' && result.cooldownMs > 0) {
+      showCooldownCountdown(result.cooldownMs, false);
+    }
   } catch (err) {
     if (pendingWrites.get(pixelId) === seq) {
       setPixelColor(buf, lx, ly, prevColor);
       redraw();
     }
-    toolbar.setStatus(`Paint failed: ${getErrorMessage(err)}`, true);
+    if (err instanceof ApiError && err.status === 429 && err.retryAfterMs !== null) {
+      showCooldownCountdown(err.retryAfterMs, true);
+    } else {
+      toolbar.setStatus(`Paint failed: ${getErrorMessage(err)}`, true);
+    }
   } finally {
     if (pendingWrites.get(pixelId) === seq) {
       pendingWrites.delete(pixelId);
@@ -119,5 +187,21 @@ canvas.addEventListener('click', (event) => {
   void paintPixel(x, y, selectedColor);
 });
 
+const stream = openPixelStream(renderer.visibleBounds, {
+  onInit: () => {
+    void loadChunks();
+  },
+  onPixel: applyLivePixel,
+  onError: () => {
+    if (cooldownTimer === null) {
+      toolbar.setStatus('Reconnecting...', true);
+    }
+  },
+});
+
+window.addEventListener('beforeunload', () => {
+  clearCooldownTimer();
+  stream.close();
+});
+
 redraw();
-void loadChunks();

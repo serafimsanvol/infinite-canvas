@@ -1,6 +1,12 @@
 import type { Redis, Result } from 'ioredis';
 import { PIXELS_PUBSUB_CHANNEL } from '../constants.ts';
-import { chunkKey, chunkVersionKey, pixelToChunk } from './coords.ts';
+import {
+  chunkId,
+  chunkKey,
+  chunkVersionKey,
+  pixelToChunk,
+  type KnownChunkVersions,
+} from './coords.ts';
 
 const WRITE_PIXEL_COMMAND = 'writePixel';
 
@@ -76,6 +82,7 @@ export async function readChunks(
   maxCx: number,
   minCy: number,
   maxCy: number,
+  known?: Readonly<KnownChunkVersions>,
 ): Promise<ChunkPayload[]> {
   const coords: Array<{ cx: number; cy: number }> = [];
   const verKeys: string[] = [];
@@ -105,6 +112,14 @@ export async function readChunks(
     const ver = Number(rawVer);
     if (!Number.isInteger(ver) || ver <= 0) {
       continue;
+    }
+
+    if (known) {
+      const id = chunkId(coord.cx, coord.cy);
+      const knownVer = Object.hasOwn(known, id) ? known[id] : undefined;
+      if (knownVer !== undefined && ver <= knownVer) {
+        continue;
+      }
     }
 
     existing.push({ cx: coord.cx, cy: coord.cy, ver });
