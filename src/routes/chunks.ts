@@ -1,34 +1,27 @@
-import type { ServerResponse } from 'node:http';
+import type { RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
+import { z } from 'zod';
 import { readChunks } from '../redis/chunks.ts';
 import { viewportBoundsSchema } from '../redis/coords.ts';
-import { HttpError, sendJson } from './http.ts';
 
-const INTEGER_PATTERN = /^-?\d+$/;
+const queryIntSchema = z
+  .string()
+  .regex(/^-?\d+$/, 'Must be an integer')
+  .transform(Number);
 
-function parseQueryInt(params: URLSearchParams, name: string): number {
-  const raw = params.get(name);
-  if (raw === null || !INTEGER_PATTERN.test(raw)) {
-    throw new HttpError(400, `Invalid or missing integer query parameter: ${name}`);
-  }
-  return Number(raw);
-}
+const chunksQuerySchema = z
+  .object({
+    minCx: queryIntSchema,
+    maxCx: queryIntSchema,
+    minCy: queryIntSchema,
+    maxCy: queryIntSchema,
+  })
+  .pipe(viewportBoundsSchema);
 
-export async function handleGetChunks(res: ServerResponse, url: URL, redis: Redis): Promise<void> {
-  const parsed = viewportBoundsSchema.safeParse({
-    minCx: parseQueryInt(url.searchParams, 'minCx'),
-    maxCx: parseQueryInt(url.searchParams, 'maxCx'),
-    minCy: parseQueryInt(url.searchParams, 'minCy'),
-    maxCy: parseQueryInt(url.searchParams, 'maxCy'),
-  });
-
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const field = issue?.path.length ? `${issue.path.join('.')}: ` : '';
-    throw new HttpError(400, `${field}${issue?.message ?? 'Invalid viewport bounds'}`);
-  }
-
-  const { minCx, maxCx, minCy, maxCy } = parsed.data;
-  const chunks = await readChunks(redis, minCx, maxCx, minCy, maxCy);
-  sendJson(res, 200, { chunks });
+export function createGetChunksHandler(redis: Redis): RequestHandler {
+  return async (req, res) => {
+    const { minCx, maxCx, minCy, maxCy } = chunksQuerySchema.parse(req.query);
+    const chunks = await readChunks(redis, minCx, maxCx, minCy, maxCy);
+    res.json({ chunks });
+  };
 }

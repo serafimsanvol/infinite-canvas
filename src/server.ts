@@ -1,14 +1,14 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import express, { type ErrorRequestHandler, type Express } from 'express';
 import type { Redis } from 'ioredis';
+import { ZodError } from 'zod';
 import { type AppConfig, loadConfig } from './config.ts';
+import { MAX_JSON_BODY_BYTES } from './constants.ts';
 import { type Logger, createLogger } from './logger.ts';
 import { createRedisClient } from './redis/client.ts';
-import { handleGetChunks } from './routes/chunks.ts';
-import { HttpError, sendError } from './routes/http.ts';
-import { handlePostPixel } from './routes/pixels.ts';
-import { serveStatic } from './routes/static.ts';
+import { createGetChunksHandler } from './routes/chunks.ts';
+import { createPostPixelHandler } from './routes/pixels.ts';
 
 export interface ServerDeps {
   config: AppConfig;
@@ -17,77 +17,105 @@ export interface ServerDeps {
   publicDir: string;
 }
 
-async function routeRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  deps: ServerDeps,
-): Promise<void> {
-  let url: URL;
-  try {
-    url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  } catch {
-    throw new HttpError(400, 'Invalid request URL');
+function formatZodError(err: ZodError): string {
+  const issue = err.issues[0];
+  if (!issue) {
+    return 'Invalid request';
   }
-
-  if (url.pathname === '/api/chunks') {
-    if (req.method !== 'GET') {
-      sendError(res, 405, 'Method not allowed', { Allow: 'GET' });
-      return;
-    }
-    await handleGetChunks(res, url, deps.redis);
-    return;
-  }
-
-  if (url.pathname === '/api/pixels') {
-    if (req.method !== 'POST') {
-      sendError(res, 405, 'Method not allowed', { Allow: 'POST' });
-      return;
-    }
-    await handlePostPixel(req, res, deps.redis, deps.config);
-    return;
-  }
-
-  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-    sendError(res, 404, 'Not found');
-    return;
-  }
-
-  await serveStatic(req, res, url, deps.publicDir);
+  const field = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+  return `${field}${issue.message}`;
 }
 
-export function createAppServer(deps: ServerDeps): Server {
-  return createServer((req, res) => {
-    const startNs = process.hrtime.bigint();
+function getHttpErrorStatus(err: unknown): number | undefined {
+  if (typeof err !== 'object' || err === null || !('status' in err)) {
+    return undefined;
+  }
+  return typeof err.status === 'number' ? err.status : undefined;
+}
 
+function createErrorHandler(logger: Logger): ErrorRequestHandler {
+  return (err: unknown, req, res, _next) => {
+    if (res.headersSent) {
+      return;
+    }
+
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: formatZodError(err) });
+      return;
+    }
+
+    const status = getHttpErrorStatus(err);
+    if (status === 413) {
+      res.status(413).json({ error: `Payload exceeds ${MAX_JSON_BODY_BYTES} bytes` });
+      return;
+    }
+    if (status !== undefined && status >= 400 && status < 500) {
+      const message = err instanceof Error ? err.message : 'Bad request';
+      res.status(status).json({ error: message });
+      return;
+    }
+
+    logger.error({ err, method: req.method, url: req.originalUrl }, 'Unhandled request error');
+    res.status(500).json({ error: 'Internal server error' });
+  };
+}
+
+export function createApp(deps: ServerDeps): Express {
+  const app = express();
+  app.disable('x-powered-by');
+
+  app.use((req, res, next) => {
+    const startNs = process.hrtime.bigint();
     res.on('finish', () => {
       const durationMs = Number(process.hrtime.bigint() - startNs) / 1e6;
       deps.logger.info(
         {
           method: req.method,
-          url: req.url,
+          url: req.originalUrl,
           statusCode: res.statusCode,
           durationMs: Math.round(durationMs * 100) / 100,
         },
         'HTTP request',
       );
     });
-
-    void routeRequest(req, res, deps).catch((err: unknown) => {
-      if (err instanceof HttpError) {
-        if (!res.headersSent) {
-          sendError(res, err.statusCode, err.message);
-        }
-        return;
-      }
-
-      deps.logger.error({ err, method: req.method, url: req.url }, 'Unhandled request error');
-      if (!res.headersSent) {
-        sendError(res, 500, 'Internal server error');
-      } else if (!res.writableEnded) {
-        res.end();
-      }
-    });
+    next();
   });
+
+  app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
+
+  app
+    .route('/api/chunks')
+    .get(createGetChunksHandler(deps.redis))
+    .all((_req, res) => {
+      res.set('Allow', 'GET').status(405).json({ error: 'Method not allowed' });
+    });
+
+  app
+    .route('/api/pixels')
+    .post(createPostPixelHandler(deps.redis, deps.config))
+    .all((_req, res) => {
+      res.set('Allow', 'POST').status(405).json({ error: 'Method not allowed' });
+    });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  app.use(
+    express.static(deps.publicDir, {
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    }),
+  );
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  app.use(createErrorHandler(deps.logger));
+
+  return app;
 }
 
 function start(): void {
@@ -95,9 +123,9 @@ function start(): void {
   const logger = createLogger(config.logLevel);
   const redis = createRedisClient(config.redisUrl, logger);
   const publicDir = fileURLToPath(new URL('../public', import.meta.url));
-  const server = createAppServer({ config, logger, redis, publicDir });
+  const app = createApp({ config, logger, redis, publicDir });
 
-  server.listen(config.port, config.host, () => {
+  const server = app.listen(config.port, config.host, () => {
     logger.info({ host: config.host, port: config.port }, 'Server listening');
   });
 

@@ -3,7 +3,7 @@
 ## Architecture Source of Truth
 
 - Follow all decisions in `.decisions/01-stack-and-canvas.md` through `.decisions/06-ops-and-observability.md`.
-- Do not introduce web frameworks, test frameworks, UI frameworks, or frontend bundlers.
+- Do not introduce test frameworks, UI frameworks, or frontend bundlers.
 - Ask before changing any core decision (chunk layout, Redis persistence, SSE protocol, cookie identity, or `minZoom`).
 
 ## Stack & Layout
@@ -11,7 +11,7 @@
 - Single-package Node.js (`>=26.15.0`) ESM TypeScript repository managed with `npm`.
 - Backend source in `src/`, built with `tsc` (`tsconfig.json`); tests in `tests/`; load simulator in `scripts/`.
 - Vanilla HTML5 `<canvas>` + ES modules in `public/` (served by Caddy in Docker/prod, with Node.js fallback for local `npm run dev`).
-- Use `node:http`, `node:crypto`, and `node:test`; keep dependencies minimal (`ioredis`, `zod`, `pino`, and OpenTelemetry SDK only for runtime) and pinned to exact versions.
+- Use `express`, `node:crypto`, and `node:test`; keep dependencies minimal (`express`, `ioredis`, `zod`, `pino`, and OpenTelemetry SDK only for runtime) and pinned to exact versions.
 
 ## Runtime & Security Guardrails
 
