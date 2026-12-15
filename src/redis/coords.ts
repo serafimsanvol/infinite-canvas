@@ -58,6 +58,38 @@ export const viewportBoundsSchema = z
 
 export type ViewportBounds = z.output<typeof viewportBoundsSchema>;
 
+const CHUNK_ID_RE = /^(?:0|-?[1-9]\d*):(?:0|-?[1-9]\d*)$/;
+
+const chunkIdSchema = z.string().refine(
+  (value) => {
+    if (!CHUNK_ID_RE.test(value)) {
+      return false;
+    }
+    const sep = value.indexOf(':');
+    const cx = Number(value.slice(0, sep));
+    const cy = Number(value.slice(sep + 1));
+    return (
+      cx >= CHUNK_COORD_MIN &&
+      cx <= CHUNK_COORD_MAX &&
+      cy >= CHUNK_COORD_MIN &&
+      cy <= CHUNK_COORD_MAX
+    );
+  },
+  { message: 'Invalid chunk coordinate key' },
+);
+
+export const knownChunksSchema = z
+  .record(chunkIdSchema, z.number().int().min(1))
+  .refine((known) => Object.keys(known).length <= MAX_CHUNKS_PER_REQUEST, {
+    message: `known exceeds maximum of ${MAX_CHUNKS_PER_REQUEST} entries`,
+  });
+
+export type KnownChunkVersions = z.output<typeof knownChunksSchema>;
+
+export function chunkId(cx: number, cy: number): string {
+  return `${cx}:${cy}`;
+}
+
 export interface PixelChunkAddress {
   cx: number;
   cy: number;

@@ -1,19 +1,30 @@
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
-import { after, before, describe, it, mock } from 'node:test';
+import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import { Redis } from 'ioredis';
 import pino from 'pino';
 import { createApp } from '../../src/app.ts';
 import { parseConfig } from '../../src/config.ts';
-import { MAX_JSON_BODY_BYTES } from '../../src/constants.ts';
+import {
+  CHUNK_COORD_MAX,
+  MAX_CHUNKS_PER_REQUEST,
+  MAX_JSON_BODY_BYTES,
+} from '../../src/constants.ts';
 
 describe('QUERY /api/chunks', () => {
   let server: Server;
   let baseUrl: string;
   let redis: Redis;
+  let bufferFetchCount = 0;
 
-  const versions = new Map<string, string>([['cver:{0:0}', '7']]);
-  const buffers = new Map<string, Buffer>([['chunk:{0:0}', Buffer.from([0x5e, 0x00])]]);
+  const versions = new Map<string, string>([
+    ['cver:{0:0}', '7'],
+    ['cver:{-1:0}', '3'],
+  ]);
+  const buffers = new Map<string, Buffer>([
+    ['chunk:{0:0}', Buffer.from([0x5e, 0x00])],
+    ['chunk:{-1:0}', Buffer.from([0xab, 0xcd])],
+  ]);
 
   before(async () => {
     redis = new Redis({ lazyConnect: true });
@@ -21,9 +32,10 @@ describe('QUERY /api/chunks', () => {
     mock.method(redis, 'mget', async (...keys: Array<string | Buffer>) =>
       keys.map((key) => versions.get(String(key)) ?? null),
     );
-    mock.method(redis, 'mgetBuffer', async (...keys: Array<string | Buffer>) =>
-      keys.map((key) => buffers.get(String(key)) ?? null),
-    );
+    mock.method(redis, 'mgetBuffer', async (...keys: Array<string | Buffer>) => {
+      bufferFetchCount += 1;
+      return keys.map((key) => buffers.get(String(key)) ?? null);
+    });
 
     const app = createApp({
       config: parseConfig({}),
@@ -42,6 +54,10 @@ describe('QUERY /api/chunks', () => {
       throw new Error('Expected TCP server address');
     }
     baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  beforeEach(() => {
+    bufferFetchCount = 0;
   });
 
   after(async () => {
@@ -66,6 +82,7 @@ describe('QUERY /api/chunks', () => {
     });
 
     assert.equal(res.status, 200);
+    assert.equal(bufferFetchCount, 1);
     assert.deepEqual(await res.json(), {
       chunks: [
         {
@@ -78,7 +95,54 @@ describe('QUERY /api/chunks', () => {
     });
   });
 
-  it('rejects string coordinates, missing body, and oversized viewports with 400', async () => {
+  it('skips unchanged chunks and avoids fetching chunk buffers when all are known', async () => {
+    const allKnown = await fetch(`${baseUrl}/api/chunks`, {
+      method: 'QUERY',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        minCx: -1,
+        maxCx: 0,
+        minCy: 0,
+        maxCy: 0,
+        known: { '0:0': 7, '-1:0': 3 },
+      }),
+    });
+
+    assert.equal(allKnown.status, 200);
+    assert.deepEqual(await allKnown.json(), { chunks: [] });
+    assert.equal(bufferFetchCount, 0);
+
+    const partialKnown = await fetch(`${baseUrl}/api/chunks`, {
+      method: 'QUERY',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        minCx: -1,
+        maxCx: 0,
+        minCy: 0,
+        maxCy: 0,
+        known: { '0:0': 6, '-1:0': 4 },
+      }),
+    });
+
+    assert.equal(partialKnown.status, 200);
+    assert.equal(bufferFetchCount, 1);
+    assert.deepEqual(await partialKnown.json(), {
+      chunks: [
+        {
+          cx: 0,
+          cy: 0,
+          ver: 7,
+          data: Buffer.from([0x5e, 0x00]).toString('base64'),
+        },
+      ],
+    });
+  });
+
+  it('rejects string coordinates, missing body, oversized viewports, and invalid known maps with 400', async () => {
+    const oversizedKnown = Object.fromEntries(
+      Array.from({ length: MAX_CHUNKS_PER_REQUEST + 1 }, (_, i) => [`${i}:0`, 1]),
+    );
+
     const cases: Array<RequestInit> = [
       {
         method: 'QUERY',
@@ -97,6 +161,48 @@ describe('QUERY /api/chunks', () => {
         method: 'QUERY',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ minCx: 2, maxCx: 1, minCy: 0, maxCy: 0 }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ minCx: 0, maxCx: 0, minCy: 0, maxCy: 0, known: { bad: 1 } }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ minCx: 0, maxCx: 0, minCy: 0, maxCy: 0, known: { '01:0': 1 } }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          minCx: 0,
+          maxCx: 0,
+          minCy: 0,
+          maxCy: 0,
+          known: { [`${CHUNK_COORD_MAX + 1}:0`]: 1 },
+        }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ minCx: 0, maxCx: 0, minCy: 0, maxCy: 0, known: { '0:0': 0 } }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ minCx: 0, maxCx: 0, minCy: 0, maxCy: 0, known: { '0:0': 1.5 } }),
+      },
+      {
+        method: 'QUERY',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          minCx: 0,
+          maxCx: 0,
+          minCy: 0,
+          maxCy: 0,
+          known: oversizedKnown,
+        }),
       },
     ];
 
