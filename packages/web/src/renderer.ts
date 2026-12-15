@@ -5,7 +5,8 @@ import {
   getPixelColor,
   type ViewportBounds,
 } from '@infinite-canvas/shared';
-import { INITIAL_ZOOM } from './constants.ts';
+
+const INITIAL_ZOOM = 10;
 
 export interface WorldPoint {
   x: number;

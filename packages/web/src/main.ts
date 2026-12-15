@@ -9,9 +9,10 @@ import {
 } from '@infinite-canvas/shared';
 import { ApiError, fetchChunks, openPixelStream, postPixel } from './api.ts';
 import { getOrCreateChunk } from './chunks.ts';
-import { DEFAULT_COLOR } from './constants.ts';
 import { createRenderer, type WorldPoint } from './renderer.ts';
 import { initToolbar } from './ui.ts';
+
+const DEFAULT_COLOR = 3; // #222222 (black)
 
 const canvas = document.getElementById('canvas');
 const paletteEl = document.getElementById('palette');
