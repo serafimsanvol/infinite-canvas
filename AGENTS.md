@@ -15,7 +15,7 @@
 
 ## Runtime & Security Guardrails
 
-- Enforce strict JSON body size caps (1 KB max) on `POST /api/pixels` and `PUT /api/stream/:clientId/viewport`.
+- Enforce strict JSON body size caps (1 KB max) on `QUERY /api/chunks`, `POST /api/pixels`, and `PUT /api/stream/:clientId/viewport`.
 - Validate coordinates (`int32`), palette color index (`0..15`), and viewport bounds (max-chunks cap derived from 150,000 visible pixels).
 - Bind `clientId` on `PUT /api/stream/:clientId/viewport` to the authenticated `player_id` cookie.
 - Require `COOKIE_SECRET` when `NODE_ENV=production` (fail fast on startup); use a dev fallback locally.

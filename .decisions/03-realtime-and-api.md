@@ -2,7 +2,7 @@
 
 ## Real-Time Transport
 
-**Decision:** Use Server-Sent Events (SSE) over HTTP/2 (`GET /api/stream`) for real-time pixel updates alongside standard HTTP REST endpoints (`POST /api/pixels`, `GET /api/chunks`).
+**Decision:** Use Server-Sent Events (SSE) over HTTP/2 (`GET /api/stream`) for real-time pixel updates alongside standard HTTP REST endpoints (`POST /api/pixels`, `QUERY /api/chunks`).
 
 **Rationale:**
 
@@ -22,7 +22,7 @@
 **Mechanism:**
 
 - **Atomic chunk write (Redis Lua):** Updates the 4-bit pixel in `chunk:{cx:cy}`, increments `cver:{cx:cy}`, and publishes `{ x, y, c, cx, cy, ver }` to Redis Pub/Sub.
-- **Initial load:** Client opens SSE first and buffers incoming pixel events, then fetches visible chunks (`GET /api/chunks`) returning `{ cx, cy, ver, data }`. Client renders chunks, drops buffered events with `event.ver <= chunk.ver`, and applies events with `event.ver > chunk.ver`.
+- **Initial load:** Client opens SSE first and buffers incoming pixel events, then fetches visible chunks (`QUERY /api/chunks`) returning `{ cx, cy, ver, data }`. Client renders chunks, drops buffered events with `event.ver <= chunk.ver`, and applies events with `event.ver > chunk.ver`.
 - **Incremental reconnect / pan:** Client sends its cached chunk versions in `known`; server checks `MGET cver:...` and returns 8 KB payloads only for changed chunks (0 bytes for unchanged chunks).
 - **Viewport filtering:** Each Node.js instance holds one Redis Pub/Sub subscription and forwards events only to SSE clients subscribed to `(cx, cy)`.
 
@@ -34,11 +34,11 @@
 
 ## HTTP API Contract & Chunk Payload
 
-**Decision:** Keep the API surface minimal without a separate `/api/config` endpoint; use `GET /api/chunks` with query parameters and JSON + base64 chunk payloads, and deliver runtime config (`cooldownMs`, `clientId`) inside the SSE `init` event and `POST /api/pixels` responses.
+**Decision:** Keep the API surface minimal without a separate `/api/config` endpoint; use `QUERY /api/chunks` with a JSON request body and JSON + base64 chunk payloads, and deliver runtime config (`cooldownMs`, `clientId`) inside the SSE `init` event and `POST /api/pixels` responses.
 
 **Endpoints:**
 
-- `GET /api/chunks?minCx=&maxCx=&minCy=&maxCy=&known=cx:cy:ver,...` → `{ chunks: [{ cx, cy, ver, data: "<base64>" }] }` (only non-empty chunks newer than `known`; server enforces a hard max-chunks cap derived from the 150,000-pixel viewport limit).
+- `QUERY /api/chunks` `{ minCx, maxCx, minCy, maxCy, known? }` → `{ chunks: [{ cx, cy, ver, data: "<base64>" }] }` (only non-empty chunks newer than `known`; server enforces a hard max-chunks cap derived from the 150,000-pixel viewport limit).
 - `POST /api/pixels` `{ x, y, color }` → `200 { ver, cooldownMs }` or `429` (`Retry-After`, `{ retryAfterMs }`).
 - `GET /api/stream?minCx=&maxCx=&minCy=&maxCy=` → SSE (`event: init` with `{ clientId, cooldownMs }`, pixel updates as `data: x,y,c,cx,cy,ver`).
 - `PUT /api/stream/:clientId/viewport` `{ minCx, maxCx, minCy, maxCy }` → updates viewport subscription in place without reopening the stream.
@@ -47,5 +47,5 @@
 **Trade-offs:**
 
 - **No `/api/config`:** Saves 1 startup HTTP round-trip; static constants (`palette`, `chunkSize`, `minZoom`) live in client/server definitions while env-driven `cooldownMs` arrives via SSE `init` and pixel responses.
-- **`GET /api/chunks` query vs `POST`:** Semantically idempotent and curl-friendly; at `minZoom = 4` (~12–25 chunks), `known` stays under ~400 bytes (well within 8 KB URL limits).
+- **`QUERY /api/chunks` vs `GET` / `POST`:** Safe and idempotent like `GET`, accepts a structured JSON body without string-to-int query coercion or URL length limits, and reuses `viewportBoundsSchema` directly; trades some middlebox compatibility with restrictive legacy proxies/WAFs.
 - **JSON + base64 vs custom binary:** Adds +33% pre-compression overhead (8 KB → 10.7 KB per chunk, compressing well under Caddy gzip) in exchange for zero custom binary parser code and easy inspection in DevTools and tests.
