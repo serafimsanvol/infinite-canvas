@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-export const DEV_COOKIE_SECRET = 'dev-insecure-cookie-secret-change-me';
-
 const logLevelSchema = z.enum(['debug', 'info', 'warn', 'error']);
 
 const envSchema = z
@@ -16,17 +14,17 @@ const envSchema = z
       .pipe(logLevelSchema)
       .default('info'),
     COOLDOWN_MS: z.coerce.number().int().min(0).max(86_400_000).default(5_000),
-    COOKIE_SECRET: z.string().default(DEV_COOKIE_SECRET),
+    COOKIE_SECRET: z.string().optional(),
     REDIS_URL: z.string().default('redis://localhost:6379'),
     OTEL_SERVICE_NAME: z.string().default('infinite-canvas'),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default('http://localhost:4318'),
   })
   .superRefine((data, ctx) => {
-    if (data.NODE_ENV === 'production' && data.COOKIE_SECRET === DEV_COOKIE_SECRET) {
+    if (data.NODE_ENV === 'production' && !data.COOKIE_SECRET) {
       ctx.addIssue({
         code: 'custom',
         path: ['COOKIE_SECRET'],
-        message: 'COOKIE_SECRET must be set to a non-default value when NODE_ENV=production',
+        message: 'COOKIE_SECRET is required when NODE_ENV=production',
       });
     }
   })
@@ -37,7 +35,7 @@ const envSchema = z
     shutdownTimeoutMs: data.SHUTDOWN_TIMEOUT_MS,
     logLevel: data.LOG_LEVEL,
     cooldownMs: data.COOLDOWN_MS,
-    cookieSecret: data.COOKIE_SECRET,
+    cookieSecret: data.COOKIE_SECRET ?? 'dev-insecure-cookie-secret-change-me',
     redisUrl: data.REDIS_URL,
     otelServiceName: data.OTEL_SERVICE_NAME,
     otelExporterOtlpEndpoint: data.OTEL_EXPORTER_OTLP_ENDPOINT,
