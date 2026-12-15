@@ -22,7 +22,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use(createRequestLogger(deps.logger));
   app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
-  app.use('/api', createApiRouter({ config: deps.config, redis: deps.redis }));
+  app.use('/api', createApiRouter({ config: deps.config, logger: deps.logger, redis: deps.redis }));
 
   app.use(
     express.static(deps.publicDir ?? DEFAULT_PUBLIC_DIR, {
