@@ -1,4 +1,4 @@
-.PHONY: run down dev build lint format format-check typecheck check test simulate simulate-stress
+.PHONY: run down dev-server dev-web build lint format format-check typecheck check test simulate simulate-stress
 
 run:
 	docker compose up --build
@@ -6,8 +6,11 @@ run:
 down:
 	docker compose down
 
-dev:
-	npm run dev
+dev-server:
+	npm run dev:server
+
+dev-web:
+	npm run dev:web
 
 build:
 	npm run build

@@ -2,18 +2,18 @@
 
 ## Tech Stack
 
-**Decision:** Use TypeScript (Node.js) with Express 5 and built-in `node:test` for the backend, and vanilla HTML5 `<canvas>` + JavaScript for the browser client.
+**Decision:** Use TypeScript across an `npm` workspaces monorepo (`packages/shared`, `packages/server`, `packages/web`) with Express 5 and built-in `node:test` for the backend, vanilla HTML5 `<canvas>` + TypeScript + Vite (zero UI framework) for the browser client, and shared constants, coordinate/bitfield math, and `zod` wire schemas in `packages/shared`.
 
 **Rationale:**
 
-- Single language across backend, frontend, tests, and load-simulation scripts speeds up development within the 7–8h timebox.
+- Single typed language and shared `zod` contracts across backend, frontend, tests, and load-simulation scripts eliminate duplicated math/constants and catch wire mismatches early.
 - Express 5 handles routing, JSON body size limits (`express.json`), static file serving (`express.static`), and async error propagation cleanly while still exposing raw `node:http` `ServerResponse` for SSE streaming and `http.Server` for graceful shutdown draining.
 - `@opentelemetry/instrumentation-http` instruments Express's underlying `node:http` server natively.
-- Vanilla HTML5 `<canvas>` avoids UI framework overhead and matches the lightweight client requirement.
+- Vanilla HTML5 `<canvas>` with Vite avoids UI framework overhead while providing TypeScript compilation, workspace imports, and HMR during local development.
 
 **Trade-offs:**
 
-- Adds Express as a lightweight runtime dependency instead of hand-writing HTTP routing, body parsing, and static file serving.
+- Adds Express (runtime) and Vite (dev/build) plus `zod` in the browser bundle in exchange for shared runtime validation and maintainable TypeScript frontend modules.
 - Larger container image and higher per-connection memory overhead than Go.
 - Single-threaded execution can bottleneck under heavy CPU work; mitigated by keeping hot paths lightweight and binary.
 

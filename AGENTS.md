@@ -3,15 +3,16 @@
 ## Architecture Source of Truth
 
 - Follow all decisions in `.decisions/01-stack-and-canvas.md` through `.decisions/06-ops-and-observability.md`.
-- Do not introduce test frameworks, UI frameworks, or frontend bundlers.
+- Do not introduce test frameworks or UI frameworks.
 - Ask before changing any core decision (chunk layout, Redis persistence, SSE protocol, cookie identity, or `minZoom`).
 
 ## Stack & Layout
 
-- Single-package Node.js (`>=26.15.0`) ESM TypeScript repository managed with `npm`.
-- Backend source in `src/`, built with `tsc` (`tsconfig.json`); tests in `tests/`; load simulator in `scripts/`.
-- Vanilla HTML5 `<canvas>` + ES modules in `public/` (served by Caddy in Docker/prod, with Node.js fallback for local `npm run dev`).
-- Use `express`, `node:crypto`, and `node:test`; keep dependencies minimal (`express`, `ioredis`, `zod`, `pino`, and OpenTelemetry SDK only for runtime) and pinned to exact versions.
+- Node.js (`>=26.15.0`) ESM TypeScript repository managed with `npm` workspaces (`packages/shared`, `packages/server`, `packages/web`).
+- Shared constants, coordinate/bitfield math, SSE wire helpers, and `zod` schemas in `packages/shared` (`@infinite-canvas/shared`), built to `dist/` with `tsc`.
+- Backend source in `packages/server/src/`, built with `tsc`; vanilla HTML5 `<canvas>` TypeScript frontend in `packages/web/src/`, built with `vite` to `packages/web/dist/` (proxied to Express in dev via `npm run dev:web` + `npm run dev:server`, served via Express/Caddy in prod).
+- Co-located unit tests in `packages/{shared,server,web}/tests/`; Redis integration tests in `tests/integration/`; load simulator in `scripts/`.
+- Use `express`, `node:crypto`, and `node:test`; keep dependencies minimal (`express`, `ioredis`, `zod`, `pino`, and OpenTelemetry SDK for runtime; `vite` for frontend build/dev) and pinned to exact versions.
 
 ## Runtime & Security Guardrails
 
