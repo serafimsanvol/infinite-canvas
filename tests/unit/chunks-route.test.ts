@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import { after, before, describe, it, mock } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { Redis } from 'ioredis';
 import pino from 'pino';
+import { createApp } from '../../src/app.ts';
 import { parseConfig } from '../../src/config.ts';
 import { MAX_JSON_BODY_BYTES } from '../../src/constants.ts';
-import { createApp } from '../../src/server.ts';
 
 describe('QUERY /api/chunks', () => {
   let server: Server;
@@ -30,7 +29,6 @@ describe('QUERY /api/chunks', () => {
       config: parseConfig({}),
       logger: pino({ enabled: false }),
       redis,
-      publicDir: fileURLToPath(new URL('../../public', import.meta.url)),
     });
 
     await new Promise<void>((resolve) => {
