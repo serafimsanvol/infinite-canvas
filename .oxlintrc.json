@@ -15,6 +15,7 @@
     "typescript/no-misused-promises": "error",
     "typescript/await-thenable": "error",
     "typescript/no-explicit-any": "error",
+    "oxc/no-async-endpoint-handlers": "off",
     "no-console": "off"
   },
   "overrides": [

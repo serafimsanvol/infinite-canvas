@@ -7,8 +7,7 @@ import { type AppConfig, loadConfig } from './config.ts';
 import { MAX_JSON_BODY_BYTES } from './constants.ts';
 import { type Logger, createLogger } from './logger.ts';
 import { createRedisClient } from './redis/client.ts';
-import { createGetChunksHandler } from './routes/chunks.ts';
-import { createPostPixelHandler } from './routes/pixels.ts';
+import { createApiRouter } from './routes/index.ts';
 
 export interface ServerDeps {
   config: AppConfig;
@@ -82,24 +81,7 @@ export function createApp(deps: ServerDeps): Express {
   });
 
   app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
-
-  app
-    .route('/api/chunks')
-    .get(createGetChunksHandler(deps.redis))
-    .all((_req, res) => {
-      res.set('Allow', 'GET').status(405).json({ error: 'Method not allowed' });
-    });
-
-  app
-    .route('/api/pixels')
-    .post(createPostPixelHandler(deps.redis, deps.config))
-    .all((_req, res) => {
-      res.set('Allow', 'POST').status(405).json({ error: 'Method not allowed' });
-    });
-
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'Not found' });
-  });
+  app.use('/api', createApiRouter({ config: deps.config, redis: deps.redis }));
 
   app.use(
     express.static(deps.publicDir, {
