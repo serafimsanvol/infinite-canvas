@@ -34,12 +34,12 @@
   },
   "overrides": [
     {
-      "files": ["public/**/*.js"],
+      "files": ["packages/web/src/**/*.ts"],
       "env": {
         "browser": true,
         "node": false,
       },
     },
   ],
-  "ignorePatterns": ["dist", "coverage", "node_modules"],
+  "ignorePatterns": ["dist", "packages/*/dist", "coverage", "node_modules"],
 }

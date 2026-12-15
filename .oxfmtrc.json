@@ -7,5 +7,5 @@
   "singleQuote": true,
   "trailingComma": "all",
   "endOfLine": "lf",
-  "ignorePatterns": ["dist", "coverage", "node_modules", "package-lock.json"]
+  "ignorePatterns": ["dist", "**/dist", "coverage", "node_modules", "package-lock.json"]
 }

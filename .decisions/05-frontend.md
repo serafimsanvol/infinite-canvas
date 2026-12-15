@@ -1,6 +1,6 @@
 # 05. Frontend Architecture
 
-**Decision:** Build a zero-dependency vanilla HTML5 `<canvas>` + ES module client using per-chunk `OffscreenCanvas` caches, a 1,024-chunk LRU cache (~74 MB max), on-demand `requestAnimationFrame` rendering, debounced viewport sync (150 ms), and optimistic pixel placement with version-guarded rollback.
+**Decision:** Build a zero-UI-framework vanilla HTML5 `<canvas>` TypeScript client in `packages/web` bundled with Vite, consuming `@infinite-canvas/shared` (constants, coordinate/bitfield math, and `zod` wire schemas), using per-chunk `OffscreenCanvas` caches, a 1,024-chunk LRU cache (~74 MB max), on-demand `requestAnimationFrame` rendering, debounced viewport sync (150 ms), and optimistic pixel placement with version-guarded rollback.
 
 ## Key Mechanics
 
