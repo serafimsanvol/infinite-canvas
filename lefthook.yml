@@ -5,7 +5,7 @@ pre-commit:
       glob: '*.{ts,mts,cts,js,mjs,cjs}'
       run: ./node_modules/.bin/oxlint --tsconfig=./tsconfig.typecheck.json --type-aware --deny-warnings --no-error-on-unmatched-pattern {staged_files}
     format:
-      glob: '*.{ts,mts,cts,js,mjs,cjs,json,yml,yaml,html,css,md}'
+      glob: '*.{ts,mts,cts,js,mjs,cjs,json,jsonc,yml,yaml,html,css,md}'
       run: ./node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern {staged_files}
     typecheck:
       glob: '*.ts'
