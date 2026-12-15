@@ -1,0 +1,42 @@
+import { fileURLToPath } from 'node:url';
+import express, { type Express } from 'express';
+import type { Redis } from 'ioredis';
+import type { AppConfig } from './config.ts';
+import { MAX_JSON_BODY_BYTES } from './constants.ts';
+import type { Logger } from './logger.ts';
+import { createErrorHandler, createRequestLogger } from './middleware.ts';
+import { createApiRouter } from './routes/index.ts';
+
+const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
+
+export interface AppDeps {
+  config: AppConfig;
+  logger: Logger;
+  redis: Redis;
+  publicDir?: string;
+}
+
+export function createApp(deps: AppDeps): Express {
+  const app = express();
+  app.disable('x-powered-by');
+
+  app.use(createRequestLogger(deps.logger));
+  app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
+  app.use('/api', createApiRouter({ config: deps.config, redis: deps.redis }));
+
+  app.use(
+    express.static(deps.publicDir ?? DEFAULT_PUBLIC_DIR, {
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    }),
+  );
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  app.use(createErrorHandler(deps.logger));
+
+  return app;
+}

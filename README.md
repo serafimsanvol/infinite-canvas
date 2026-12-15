@@ -24,7 +24,7 @@ flowchart TD
 
     lgtm["grafana/otel-lgtm (OTLP Collector + Tempo + Prometheus + Grafana)"]
 
-    browser -- "POST /api/pixels, GET /api/chunks, PUT /viewport" --> caddy
+    browser -- "POST /api/pixels, QUERY /api/chunks, PUT /viewport" --> caddy
     caddy -- "HTTP" --> auth
     auth --> api
 
@@ -54,7 +54,7 @@ sequenceDiagram
     C->>S: GET /api/stream?minCx&maxCx&minCy&maxCy
     S-->>C: event: init (clientId, cooldownMs)
     Note over C: Buffer incoming SSE events while chunks load
-    C->>S: GET /api/chunks?minCx&maxCx&minCy&maxCy&known=...
+    C->>S: QUERY /api/chunks (minCx, maxCx, minCy, maxCy, known)
     S->>R: MGET cver:{cx:cy} then MGET changed chunk:{cx:cy}
     R-->>S: Versions + 8 KB 4-bit chunk buffers
     S-->>C: JSON + base64 changed chunks
@@ -77,6 +77,10 @@ sequenceDiagram
         S-->>C: SSE push to all clients viewing (cx, cy)
     end
 ```
+
+## Chunk Grid Layout
+
+![128×128 Chunk Grid (16 Real Blocks Around Origin)](./chunking-grid-128-16.svg)
 
 ## Architecture Decisions
 

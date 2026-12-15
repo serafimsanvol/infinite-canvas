@@ -2,18 +2,18 @@
 
 ## Tech Stack
 
-**Decision:** Use TypeScript (Node.js) with raw `node:http` and built-in `node:test` for the backend, and vanilla HTML5 `<canvas>` + JavaScript for the browser client.
+**Decision:** Use TypeScript (Node.js) with Express 5 and built-in `node:test` for the backend, and vanilla HTML5 `<canvas>` + JavaScript for the browser client.
 
 **Rationale:**
 
 - Single language across backend, frontend, tests, and load-simulation scripts speeds up development within the 7–8h timebox.
-- Raw `node:http` and `node:test` eliminate web/test framework dependencies, giving full control over SSE streams, graceful shutdown draining, and complete code ownership during deep-dive review.
-- `@opentelemetry/instrumentation-http` instruments `node:http` natively.
+- Express 5 handles routing, JSON body size limits (`express.json`), static file serving (`express.static`), and async error propagation cleanly while still exposing raw `node:http` `ServerResponse` for SSE streaming and `http.Server` for graceful shutdown draining.
+- `@opentelemetry/instrumentation-http` instruments Express's underlying `node:http` server natively.
 - Vanilla HTML5 `<canvas>` avoids UI framework overhead and matches the lightweight client requirement.
 
 **Trade-offs:**
 
-- Requires lightweight manual routing, cookie parsing, and request validation instead of Fastify/Express.
+- Adds Express as a lightweight runtime dependency instead of hand-writing HTTP routing, body parsing, and static file serving.
 - Larger container image and higher per-connection memory overhead than Go.
 - Single-threaded execution can bottleneck under heavy CPU work; mitigated by keeping hot paths lightweight and binary.
 

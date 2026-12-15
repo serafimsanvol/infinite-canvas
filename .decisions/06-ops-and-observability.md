@@ -6,7 +6,7 @@
 
 **Prioritized Signals:**
 
-- **Traces:** End-to-end spans for `POST /api/pixels` (HTTP → cooldown check → chunk Lua write → Redis publish) and `GET /api/chunks` (HTTP → Redis `MGET`).
+- **Traces:** End-to-end spans for `POST /api/pixels` (HTTP → cooldown check → chunk Lua write → Redis publish) and `QUERY /api/chunks` (HTTP → Redis `MGET`).
 - **Metrics:** `canvas_pixels_placed_total` (counter), `canvas_cooldown_rejections_total` (counter), `canvas_active_sse_clients` (up-down counter), `canvas_broadcast_latency_ms` (histogram: placement to SSE flush), and `canvas_viewport_chunks_fetched` (histogram).
 
 **Trade-offs:**
