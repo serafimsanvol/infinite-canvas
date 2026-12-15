@@ -11,7 +11,7 @@
 - Single-package Node.js (`>=26.15.0`) ESM TypeScript repository managed with `npm`.
 - Backend source in `src/`, built with `tsc` (`tsconfig.json`); tests in `tests/`; load simulator in `scripts/`.
 - Vanilla HTML5 `<canvas>` + ES modules in `public/` (served by Caddy in Docker/prod, with Node.js fallback for local `npm run dev`).
-- Use `node:http`, `node:crypto`, and `node:test`; keep dependencies minimal (`ioredis`, `zod`, and OpenTelemetry SDK only for runtime).
+- Use `node:http`, `node:crypto`, and `node:test`; keep dependencies minimal (`ioredis`, `zod`, `pino`, and OpenTelemetry SDK only for runtime) and pinned to exact versions.
 
 ## Runtime & Security Guardrails
 
