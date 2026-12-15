@@ -78,6 +78,10 @@ sequenceDiagram
     end
 ```
 
+## Chunk Grid Layout
+
+![128×128 Chunk Grid (16 Real Blocks Around Origin)](./chunking-grid-128-16.svg)
+
 ## Architecture Decisions
 
 Detailed decisions and trade-offs live in `.decisions/`:
