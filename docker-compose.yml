@@ -1,0 +1,109 @@
+services:
+  redis:
+    image: redis:8.8.6-alpine
+    command: ['redis-server', '/usr/local/etc/redis/redis.conf']
+    volumes:
+      - ./ops/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    mem_limit: 768m
+    restart: unless-stopped
+
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    environment:
+      PROMETHEUS_EXTRA_ARGS: '--storage.tsdb.retention.time=24h'
+      TEMPO_EXTRA_ARGS: '-backend-scheduler.provider.work.compaction.block-retention=24h -backend-worker.compaction.block-retention=24h'
+      GF_SERVER_ROOT_URL: '${GRAFANA_ROOT_URL:-http://localhost:8080/grafana/}'
+      GF_SERVER_SERVE_FROM_SUB_PATH: 'false'
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: 'Viewer'
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+      GF_AUTH_BASIC_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: '/otel-lgtm/grafana/dashboards/infinite-canvas.json'
+    volumes:
+      - ./ops/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/infinite-canvas.yaml:ro
+      - ./ops/grafana/infinite-canvas.json:/otel-lgtm/grafana/dashboards/infinite-canvas.json:ro
+      - otel-lgtm-data:/data
+    healthcheck:
+      test: ['CMD', '/otel-lgtm/docker/healthcheck.sh']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  app:
+    image: ${APP_IMAGE:-infinite-canvas:local}
+    build: .
+    init: true
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: '${NODE_ENV:-development}'
+      HOST: '0.0.0.0'
+      PORT: '3000'
+      SHUTDOWN_TIMEOUT_MS: '${SHUTDOWN_TIMEOUT_MS:-10000}'
+      LOG_LEVEL: '${LOG_LEVEL:-info}'
+      COOLDOWN_MS: '${COOLDOWN_MS:-5000}'
+      COOKIE_SECRET: '${COOKIE_SECRET:-}'
+      REDIS_URL: 'redis://redis:6379'
+      OTEL_SERVICE_NAME: '${OTEL_SERVICE_NAME:-infinite-canvas}'
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otel-lgtm:4318'
+    depends_on:
+      redis:
+        condition: service_healthy
+      otel-lgtm:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    environment:
+      SITE_ADDRESS: '${SITE_ADDRESS:-:80}'
+    ports:
+      - '${HTTP_PORT:-8080}:80'
+      - '${HTTPS_PORT:-8443}:443'
+      - '${HTTPS_PORT:-8443}:443/udp'
+    volumes:
+      - ./ops/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+      otel-lgtm:
+        condition: service_started
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:2019/config/']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  otel-lgtm-data:
+  caddy-data:
+  caddy-config:

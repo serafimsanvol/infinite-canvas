@@ -42,8 +42,10 @@ test-integration:
 test-e2e:
 	npm run test:e2e
 
+TARGET_URL ?= http://localhost:8080
+
 simulate:
-	MODE=mixed npm run simulate
+	TARGET_URL=$(TARGET_URL) MODE=mixed npm run simulate
 
 simulate-stress:
-	MODE=stress npm run simulate
+	TARGET_URL=$(TARGET_URL) MODE=stress npm run simulate
