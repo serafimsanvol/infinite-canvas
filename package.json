@@ -13,7 +13,7 @@
     "dev:server": "npm run build -w @infinite-canvas/shared && node --watch packages/server/src/server.ts",
     "dev:web": "npm run dev -w @infinite-canvas/web",
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
-    "lint": "oxlint --tsconfig=./tsconfig.typecheck.json --type-aware --deny-warnings --no-error-on-unmatched-pattern .",
+    "lint": "npm run build -w @infinite-canvas/shared && oxlint --tsconfig=./tsconfig.typecheck.json --type-aware --deny-warnings --no-error-on-unmatched-pattern .",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "check": "npm run lint && npm run format:check && npm run typecheck",
