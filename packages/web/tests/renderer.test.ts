@@ -9,14 +9,8 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
 } from '@infinite-canvas/shared';
-import {
-  computeMinZoom,
-  computeVisibleBounds,
-  formatCameraHash,
-  parseCameraHash,
-  parseInt32Input,
-  zoomCameraAt,
-} from '../src/renderer.ts';
+import { computeMinZoom, computeVisibleBounds, zoomCameraAt } from '../src/renderer.ts';
+import { formatCameraHash, parseCameraHash, parseInt32Input } from '../src/ui.ts';
 
 describe('camera and viewport math', () => {
   it('computes minZoom respecting MIN_ZOOM, 150k visible pixels, and 36-chunk cap', () => {

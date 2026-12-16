@@ -27,24 +27,9 @@ export interface CameraState {
   zoom: number;
 }
 
-export function clampWorldCoord(value: number): number {
-  if (value < INT32_MIN) {
-    return INT32_MIN;
-  }
-  if (value > INT32_MAX) {
-    return INT32_MAX;
-  }
-  return value === 0 ? 0 : value;
-}
-
-function clampChunkCoord(value: number): number {
-  if (value < CHUNK_COORD_MIN) {
-    return CHUNK_COORD_MIN;
-  }
-  if (value > CHUNK_COORD_MAX) {
-    return CHUNK_COORD_MAX;
-  }
-  return value === 0 ? 0 : value;
+export function clamp(value: number, min: number, max: number): number {
+  const clamped = Math.min(max, Math.max(min, value));
+  return clamped === 0 ? 0 : clamped;
 }
 
 export function computeMinZoom(viewportWidth: number, viewportHeight: number): number {
@@ -53,13 +38,9 @@ export function computeMinZoom(viewportWidth: number, viewportHeight: number): n
   let minZoom = Math.max(MIN_ZOOM, Math.sqrt((safeW * safeH) / MAX_VISIBLE_PIXELS));
 
   while (minZoom < MAX_ZOOM) {
-    const maxChunksX = Math.ceil(safeW / minZoom / CHUNK_SIZE) + 1;
-    const maxChunksY = Math.ceil(safeH / minZoom / CHUNK_SIZE) + 1;
-    if (
-      maxChunksX <= MAX_CHUNKS_PER_REQUEST &&
-      maxChunksY <= MAX_CHUNKS_PER_REQUEST &&
-      maxChunksX * maxChunksY <= MAX_CHUNKS_PER_REQUEST
-    ) {
+    const chunksX = Math.ceil(safeW / minZoom / CHUNK_SIZE) + 1;
+    const chunksY = Math.ceil(safeH / minZoom / CHUNK_SIZE) + 1;
+    if (chunksX * chunksY <= MAX_CHUNKS_PER_REQUEST) {
       break;
     }
     minZoom *= 1.05;
@@ -69,16 +50,7 @@ export function computeMinZoom(viewportWidth: number, viewportHeight: number): n
 }
 
 export function clampZoom(zoom: number, minZoom: number): number {
-  if (!Number.isFinite(zoom)) {
-    return Math.max(minZoom, Math.min(DEFAULT_ZOOM, MAX_ZOOM));
-  }
-  if (zoom < minZoom) {
-    return minZoom;
-  }
-  if (zoom > MAX_ZOOM) {
-    return MAX_ZOOM;
-  }
-  return zoom;
+  return clamp(Number.isFinite(zoom) ? zoom : DEFAULT_ZOOM, minZoom, MAX_ZOOM);
 }
 
 export function computeVisibleBounds(
@@ -91,22 +63,22 @@ export function computeVisibleBounds(
   const halfW = safeW / 2;
   const halfH = safeH / 2;
 
-  const minWorldX = clampWorldCoord(Math.floor(-halfW / camera.zoom + camera.x));
+  const minWorldX = clamp(Math.floor(-halfW / camera.zoom + camera.x), INT32_MIN, INT32_MAX);
   const maxWorldX = Math.max(
     minWorldX,
-    clampWorldCoord(Math.floor((safeW - 1 - halfW) / camera.zoom + camera.x)),
+    clamp(Math.floor((safeW - 1 - halfW) / camera.zoom + camera.x), INT32_MIN, INT32_MAX),
   );
-  const minWorldY = clampWorldCoord(Math.floor(-halfH / camera.zoom + camera.y));
+  const minWorldY = clamp(Math.floor(-halfH / camera.zoom + camera.y), INT32_MIN, INT32_MAX);
   const maxWorldY = Math.max(
     minWorldY,
-    clampWorldCoord(Math.floor((safeH - 1 - halfH) / camera.zoom + camera.y)),
+    clamp(Math.floor((safeH - 1 - halfH) / camera.zoom + camera.y), INT32_MIN, INT32_MAX),
   );
 
   return {
-    minCx: clampChunkCoord(Math.floor(minWorldX / CHUNK_SIZE)),
-    maxCx: clampChunkCoord(Math.floor(maxWorldX / CHUNK_SIZE)),
-    minCy: clampChunkCoord(Math.floor(minWorldY / CHUNK_SIZE)),
-    maxCy: clampChunkCoord(Math.floor(maxWorldY / CHUNK_SIZE)),
+    minCx: clamp(Math.floor(minWorldX / CHUNK_SIZE), CHUNK_COORD_MIN, CHUNK_COORD_MAX),
+    maxCx: clamp(Math.floor(maxWorldX / CHUNK_SIZE), CHUNK_COORD_MIN, CHUNK_COORD_MAX),
+    minCy: clamp(Math.floor(minWorldY / CHUNK_SIZE), CHUNK_COORD_MIN, CHUNK_COORD_MAX),
+    maxCy: clamp(Math.floor(maxWorldY / CHUNK_SIZE), CHUNK_COORD_MIN, CHUNK_COORD_MAX),
   };
 }
 
@@ -118,10 +90,9 @@ export function zoomCameraAt(
   viewportWidth: number,
   viewportHeight: number,
 ): CameraState {
-  const minZoom = computeMinZoom(viewportWidth, viewportHeight);
-  const nextZoom = clampZoom(camera.zoom * factor, minZoom);
+  const nextZoom = clampZoom(camera.zoom * factor, computeMinZoom(viewportWidth, viewportHeight));
   if (nextZoom === camera.zoom) {
-    return { x: camera.x, y: camera.y, zoom: camera.zoom };
+    return { ...camera };
   }
 
   const offsetX = localX - viewportWidth / 2;
@@ -130,93 +101,17 @@ export function zoomCameraAt(
   const anchorY = offsetY / camera.zoom + camera.y;
 
   return {
-    x: clampWorldCoord(anchorX - offsetX / nextZoom),
-    y: clampWorldCoord(anchorY - offsetY / nextZoom),
+    x: clamp(anchorX - offsetX / nextZoom, INT32_MIN, INT32_MAX),
+    y: clamp(anchorY - offsetY / nextZoom, INT32_MIN, INT32_MAX),
     zoom: nextZoom,
   };
-}
-
-export function parseInt32Input(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^-?\d+$/.test(trimmed)) {
-    return null;
-  }
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < INT32_MIN || value > INT32_MAX) {
-    return null;
-  }
-  return value === 0 ? 0 : value;
-}
-
-export function formatZoomLabel(zoom: number): string {
-  const rounded = Math.round(zoom * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}×` : `${rounded.toFixed(1)}×`;
-}
-
-export function formatCameraHash(camera: Readonly<CameraState>): string {
-  const x = clampWorldCoord(Math.round(camera.x));
-  const y = clampWorldCoord(Math.round(camera.y));
-  const roundedZoom = Math.round(camera.zoom * 10) / 10;
-  const z = Number.isInteger(roundedZoom) ? String(roundedZoom) : roundedZoom.toFixed(1);
-  return `#${x},${y},${z}`;
-}
-
-export function parseCameraHash(hash: string, minZoom: number): CameraState | null {
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (raw.length === 0) {
-    return null;
-  }
-  const parts = raw.split(',');
-  if (parts.length < 2 || parts.length > 3) {
-    return null;
-  }
-
-  const [rawX, rawY, rawZ] = parts;
-  if (rawX === undefined || rawY === undefined) {
-    return null;
-  }
-
-  const x = parseInt32Input(rawX);
-  const y = parseInt32Input(rawY);
-  if (x === null || y === null) {
-    return null;
-  }
-
-  let zoom = clampZoom(DEFAULT_ZOOM, minZoom);
-  if (rawZ !== undefined) {
-    const trimmedZ = rawZ.trim();
-    if (trimmedZ.length === 0) {
-      return null;
-    }
-    const parsedZ = Number(trimmedZ);
-    if (!Number.isFinite(parsedZ) || parsedZ <= 0) {
-      return null;
-    }
-    zoom = clampZoom(parsedZ, minZoom);
-  }
-
-  return { x, y, zoom };
-}
-
-export interface CanvasRenderer {
-  readonly camera: Readonly<CameraState>;
-  readonly visibleBounds: ViewportBounds;
-  readonly minZoom: number;
-  resize(): boolean;
-  panBy(deltaScreenX: number, deltaScreenY: number): boolean;
-  zoomAt(clientX: number, clientY: number, factor: number): boolean;
-  setCamera(x: number, y: number, zoom?: number): boolean;
-  setHoveredPixel(pixel: WorldPoint | null): void;
-  screenToWorld(clientX: number, clientY: number): WorldPoint | null;
-  requestRedraw(): void;
-  destroy(): void;
 }
 
 export function createRenderer(
   canvas: HTMLCanvasElement,
   cache: ChunkCache,
   initialCamera?: Partial<CameraState>,
-): CanvasRenderer {
+) {
   const rawCtx = canvas.getContext('2d');
   if (!rawCtx) {
     throw new Error('Unable to acquire 2D canvas context');
@@ -228,14 +123,17 @@ export function createRenderer(
   let minZoom = computeMinZoom(viewportWidth, viewportHeight);
 
   let camera: CameraState = {
-    x: clampWorldCoord(initialCamera?.x ?? 0),
-    y: clampWorldCoord(initialCamera?.y ?? 0),
+    x: clamp(initialCamera?.x ?? 0, INT32_MIN, INT32_MAX),
+    y: clamp(initialCamera?.y ?? 0, INT32_MIN, INT32_MAX),
     zoom: clampZoom(initialCamera?.zoom ?? DEFAULT_ZOOM, minZoom),
   };
   let visibleBounds = computeVisibleBounds(camera, viewportWidth, viewportHeight);
   let hoveredPixel: WorldPoint | null = null;
   let needsRedraw = false;
   let rafId: number | null = null;
+
+  const worldToScreenX = (wx: number): number => (wx - camera.x) * camera.zoom + viewportWidth / 2;
+  const worldToScreenY = (wy: number): number => (wy - camera.y) * camera.zoom + viewportHeight / 2;
 
   function syncCanvasSize(): void {
     const dpr = window.devicePixelRatio || 1;
@@ -245,16 +143,17 @@ export function createRenderer(
     ctx.imageSmoothingEnabled = false;
   }
 
-  function updateBounds(): void {
+  function applyCamera(x: number, y: number, zoom = camera.zoom): boolean {
+    const nextX = clamp(x, INT32_MIN, INT32_MAX);
+    const nextY = clamp(y, INT32_MIN, INT32_MAX);
+    const nextZoom = clampZoom(zoom, minZoom);
+    if (nextX === camera.x && nextY === camera.y && nextZoom === camera.zoom) {
+      return false;
+    }
+    camera = { x: nextX, y: nextY, zoom: nextZoom };
     visibleBounds = computeVisibleBounds(camera, viewportWidth, viewportHeight);
-  }
-
-  function worldToScreenX(wx: number): number {
-    return (wx - camera.x) * camera.zoom + viewportWidth / 2;
-  }
-
-  function worldToScreenY(wy: number): number {
-    return (wy - camera.y) * camera.zoom + viewportHeight / 2;
+    requestRedraw();
+    return true;
   }
 
   function drawPixelGrid(): void {
@@ -276,13 +175,11 @@ export function createRenderer(
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, viewportHeight);
     }
-
     for (let y = startY; y <= endY; y++) {
       const sy = Math.round(worldToScreenY(y)) + 0.5;
       ctx.moveTo(0, sy);
       ctx.lineTo(viewportWidth, sy);
     }
-
     ctx.stroke();
   }
 
@@ -305,10 +202,8 @@ export function createRenderer(
     }
     const x0 = Math.round(worldToScreenX(hoveredPixel.x));
     const y0 = Math.round(worldToScreenY(hoveredPixel.y));
-    const x1 = Math.round(worldToScreenX(hoveredPixel.x + 1));
-    const y1 = Math.round(worldToScreenY(hoveredPixel.y + 1));
-    const w = x1 - x0;
-    const h = y1 - y0;
+    const w = Math.round(worldToScreenX(hoveredPixel.x + 1)) - x0;
+    const h = Math.round(worldToScreenY(hoveredPixel.y + 1)) - y0;
     if (w < 2 || h < 2) {
       return;
     }
@@ -329,8 +224,7 @@ export function createRenderer(
 
     for (let cy = visibleBounds.minCy; cy <= visibleBounds.maxCy; cy++) {
       const y0 = Math.round(worldToScreenY(cy * CHUNK_SIZE));
-      const y1 = Math.round(worldToScreenY((cy + 1) * CHUNK_SIZE));
-      const drawHeight = y1 - y0;
+      const drawHeight = Math.round(worldToScreenY((cy + 1) * CHUNK_SIZE)) - y0;
 
       for (let cx = visibleBounds.minCx; cx <= visibleBounds.maxCx; cx++) {
         const entry = cache.get(cx, cy);
@@ -338,9 +232,8 @@ export function createRenderer(
           continue;
         }
         const x0 = Math.round(worldToScreenX(cx * CHUNK_SIZE));
-        const x1 = Math.round(worldToScreenX((cx + 1) * CHUNK_SIZE));
-        const drawWidth = x1 - x0;
-        ctx.drawImage(entry.canvas, x0, y0, drawWidth, drawHeight);
+        const drawWidth = Math.round(worldToScreenX((cx + 1) * CHUNK_SIZE)) - x0;
+        entry.surface.drawTo(ctx, x0, y0, drawWidth, drawHeight);
       }
     }
 
@@ -349,137 +242,95 @@ export function createRenderer(
     drawHoverOutline();
   }
 
-  function flushFrame(): void {
-    rafId = null;
-    if (!needsRedraw) {
-      return;
-    }
-    needsRedraw = false;
-    draw();
-  }
-
   function requestRedraw(): void {
     needsRedraw = true;
     if (rafId === null) {
-      rafId = window.requestAnimationFrame(flushFrame);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!needsRedraw) {
+          return;
+        }
+        needsRedraw = false;
+        draw();
+      });
     }
-  }
-
-  function resize(): boolean {
-    const nextW = Math.max(1, window.innerWidth);
-    const nextH = Math.max(1, window.innerHeight);
-    if (nextW === viewportWidth && nextH === viewportHeight) {
-      return false;
-    }
-    viewportWidth = nextW;
-    viewportHeight = nextH;
-    minZoom = computeMinZoom(viewportWidth, viewportHeight);
-    camera = {
-      x: camera.x,
-      y: camera.y,
-      zoom: clampZoom(camera.zoom, minZoom),
-    };
-    syncCanvasSize();
-    updateBounds();
-    requestRedraw();
-    return true;
-  }
-
-  function panBy(deltaScreenX: number, deltaScreenY: number): boolean {
-    if (deltaScreenX === 0 && deltaScreenY === 0) {
-      return false;
-    }
-    const nextX = clampWorldCoord(camera.x - deltaScreenX / camera.zoom);
-    const nextY = clampWorldCoord(camera.y - deltaScreenY / camera.zoom);
-    if (nextX === camera.x && nextY === camera.y) {
-      return false;
-    }
-    camera = { x: nextX, y: nextY, zoom: camera.zoom };
-    updateBounds();
-    requestRedraw();
-    return true;
-  }
-
-  function zoomAt(clientX: number, clientY: number, factor: number): boolean {
-    const rect = canvas.getBoundingClientRect();
-    const localX = clientX - rect.left;
-    const localY = clientY - rect.top;
-    const next = zoomCameraAt(camera, localX, localY, factor, viewportWidth, viewportHeight);
-    if (next.x === camera.x && next.y === camera.y && next.zoom === camera.zoom) {
-      return false;
-    }
-    camera = next;
-    updateBounds();
-    requestRedraw();
-    return true;
-  }
-
-  function setCamera(x: number, y: number, zoom?: number): boolean {
-    const nextX = clampWorldCoord(x);
-    const nextY = clampWorldCoord(y);
-    const nextZoom = zoom === undefined ? camera.zoom : clampZoom(zoom, minZoom);
-    if (nextX === camera.x && nextY === camera.y && nextZoom === camera.zoom) {
-      return false;
-    }
-    camera = { x: nextX, y: nextY, zoom: nextZoom };
-    updateBounds();
-    requestRedraw();
-    return true;
-  }
-
-  function setHoveredPixel(pixel: WorldPoint | null): void {
-    if (
-      (hoveredPixel === null && pixel === null) ||
-      (hoveredPixel !== null &&
-        pixel !== null &&
-        hoveredPixel.x === pixel.x &&
-        hoveredPixel.y === pixel.y)
-    ) {
-      return;
-    }
-    hoveredPixel = pixel;
-    requestRedraw();
-  }
-
-  function screenToWorld(clientX: number, clientY: number): WorldPoint | null {
-    const rect = canvas.getBoundingClientRect();
-    const localX = clientX - rect.left;
-    const localY = clientY - rect.top;
-    const wx = Math.floor((localX - viewportWidth / 2) / camera.zoom + camera.x);
-    const wy = Math.floor((localY - viewportHeight / 2) / camera.zoom + camera.y);
-    if (wx < INT32_MIN || wx > INT32_MAX || wy < INT32_MIN || wy > INT32_MAX) {
-      return null;
-    }
-    return { x: wx === 0 ? 0 : wx, y: wy === 0 ? 0 : wy };
-  }
-
-  function destroy(): void {
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    needsRedraw = false;
   }
 
   syncCanvasSize();
 
   return {
-    get camera() {
+    get camera(): Readonly<CameraState> {
       return camera;
     },
-    get visibleBounds() {
+    get visibleBounds(): ViewportBounds {
       return visibleBounds;
     },
-    get minZoom() {
+    get minZoom(): number {
       return minZoom;
     },
-    resize,
-    panBy,
-    zoomAt,
-    setCamera,
-    setHoveredPixel,
-    screenToWorld,
+    resize(): boolean {
+      const nextW = Math.max(1, window.innerWidth);
+      const nextH = Math.max(1, window.innerHeight);
+      if (nextW === viewportWidth && nextH === viewportHeight) {
+        return false;
+      }
+      viewportWidth = nextW;
+      viewportHeight = nextH;
+      minZoom = computeMinZoom(viewportWidth, viewportHeight);
+      camera = { ...camera, zoom: clampZoom(camera.zoom, minZoom) };
+      syncCanvasSize();
+      visibleBounds = computeVisibleBounds(camera, viewportWidth, viewportHeight);
+      requestRedraw();
+      return true;
+    },
+    panBy(deltaScreenX: number, deltaScreenY: number): boolean {
+      if (deltaScreenX === 0 && deltaScreenY === 0) {
+        return false;
+      }
+      return applyCamera(
+        camera.x - deltaScreenX / camera.zoom,
+        camera.y - deltaScreenY / camera.zoom,
+      );
+    },
+    zoomAt(clientX: number, clientY: number, factor: number): boolean {
+      const rect = canvas.getBoundingClientRect();
+      const next = zoomCameraAt(
+        camera,
+        clientX - rect.left,
+        clientY - rect.top,
+        factor,
+        viewportWidth,
+        viewportHeight,
+      );
+      return applyCamera(next.x, next.y, next.zoom);
+    },
+    setCamera: applyCamera,
+    setHoveredPixel(pixel: WorldPoint | null): boolean {
+      if (hoveredPixel?.x === pixel?.x && hoveredPixel?.y === pixel?.y) {
+        return false;
+      }
+      hoveredPixel = pixel;
+      requestRedraw();
+      return true;
+    },
+    screenToWorld(clientX: number, clientY: number): WorldPoint | null {
+      const rect = canvas.getBoundingClientRect();
+      const wx = Math.floor((clientX - rect.left - viewportWidth / 2) / camera.zoom + camera.x);
+      const wy = Math.floor((clientY - rect.top - viewportHeight / 2) / camera.zoom + camera.y);
+      if (wx < INT32_MIN || wx > INT32_MAX || wy < INT32_MIN || wy > INT32_MAX) {
+        return null;
+      }
+      return { x: wx === 0 ? 0 : wx, y: wy === 0 ? 0 : wy };
+    },
     requestRedraw,
-    destroy,
+    destroy(): void {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      needsRedraw = false;
+    },
   };
 }
+
+export type CanvasRenderer = ReturnType<typeof createRenderer>;

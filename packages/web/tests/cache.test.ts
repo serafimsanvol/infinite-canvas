@@ -8,22 +8,22 @@ import {
   setPixelColor,
   type ViewportBounds,
 } from '@infinite-canvas/shared';
-import { createChunkCache, type ChunkBitmap, type ChunkSurface } from '../src/cache.ts';
+import { createChunkCache, type ChunkSurface } from '../src/cache.ts';
 
 interface StubSurfaceState {
-  canvas: ChunkBitmap;
+  canvas: { width: number; height: number };
   paintAllCalls: number;
   paintPixelCalls: Array<{ lx: number; ly: number; color: number }>;
   released: boolean;
 }
 
 function createStubSurfaceFactory(): {
-  factory: () => ChunkSurface<ChunkBitmap>;
+  factory: () => ChunkSurface;
   surfaces: StubSurfaceState[];
 } {
   const surfaces: StubSurfaceState[] = [];
 
-  function factory(): ChunkSurface<ChunkBitmap> {
+  function factory(): ChunkSurface {
     const state: StubSurfaceState = {
       canvas: { width: CHUNK_SIZE, height: CHUNK_SIZE },
       paintAllCalls: 0,
@@ -33,7 +33,7 @@ function createStubSurfaceFactory(): {
     surfaces.push(state);
 
     return {
-      canvas: state.canvas,
+      drawTo() {},
       paintAll() {
         state.paintAllCalls++;
       },
@@ -54,7 +54,7 @@ function createStubSurfaceFactory(): {
 describe('createChunkCache', () => {
   it('stores chunks, updates single pixels, and reads negative coordinates', () => {
     const { factory, surfaces } = createStubSurfaceFactory();
-    const cache = createChunkCache(factory, 10);
+    const cache = createChunkCache(10, factory);
     const bounds: ViewportBounds = { minCx: -1, maxCx: 0, minCy: -1, maxCy: 0 };
 
     const bytes = new Uint8Array(CHUNK_BYTE_LENGTH);
@@ -74,7 +74,7 @@ describe('createChunkCache', () => {
 
   it('evicts least-recently-used entries outside active viewport and releases GPU backing', () => {
     const { factory, surfaces } = createStubSurfaceFactory();
-    const cache = createChunkCache(factory, 2);
+    const cache = createChunkCache(2, factory);
     const activeBounds: ViewportBounds = { minCx: 0, maxCx: 0, minCy: 0, maxCy: 0 };
 
     cache.setChunk(0, 0, 1, new Uint8Array(CHUNK_BYTE_LENGTH), activeBounds);
@@ -95,7 +95,7 @@ describe('createChunkCache', () => {
 
   it('skips active viewport chunks even when they are oldest', () => {
     const { factory, surfaces } = createStubSurfaceFactory();
-    const cache = createChunkCache(factory, 2);
+    const cache = createChunkCache(2, factory);
     const activeBounds: ViewportBounds = { minCx: 0, maxCx: 0, minCy: 0, maxCy: 0 };
 
     cache.setChunk(0, 0, 1, new Uint8Array(CHUNK_BYTE_LENGTH), activeBounds);
@@ -113,7 +113,7 @@ describe('createChunkCache', () => {
 
   it('scopes known versions to active bounds, skips ver=0, and caps JSON body <= 1024 bytes', () => {
     const { factory } = createStubSurfaceFactory();
-    const cache = createChunkCache(factory, 64);
+    const cache = createChunkCache(64, factory);
     const bounds: ViewportBounds = {
       minCx: CHUNK_COORD_MIN,
       maxCx: CHUNK_COORD_MIN + 5,
