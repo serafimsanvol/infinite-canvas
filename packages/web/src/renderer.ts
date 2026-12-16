@@ -53,6 +53,22 @@ export function clampZoom(zoom: number, minZoom: number): number {
   return clamp(Number.isFinite(zoom) ? zoom : DEFAULT_ZOOM, minZoom, MAX_ZOOM);
 }
 
+function screenToWorldX(
+  localX: number,
+  camera: Readonly<CameraState>,
+  viewportWidth: number,
+): number {
+  return (localX - viewportWidth / 2) / camera.zoom + camera.x;
+}
+
+function screenToWorldY(
+  localY: number,
+  camera: Readonly<CameraState>,
+  viewportHeight: number,
+): number {
+  return (localY - viewportHeight / 2) / camera.zoom + camera.y;
+}
+
 export function computeVisibleBounds(
   camera: Readonly<CameraState>,
   viewportWidth: number,
@@ -60,18 +76,16 @@ export function computeVisibleBounds(
 ): ViewportBounds {
   const safeW = Math.max(1, viewportWidth);
   const safeH = Math.max(1, viewportHeight);
-  const halfW = safeW / 2;
-  const halfH = safeH / 2;
 
-  const minWorldX = clamp(Math.floor(-halfW / camera.zoom + camera.x), INT32_MIN, INT32_MAX);
+  const minWorldX = clamp(Math.floor(screenToWorldX(0, camera, safeW)), INT32_MIN, INT32_MAX);
   const maxWorldX = Math.max(
     minWorldX,
-    clamp(Math.floor((safeW - 1 - halfW) / camera.zoom + camera.x), INT32_MIN, INT32_MAX),
+    clamp(Math.floor(screenToWorldX(safeW - 1, camera, safeW)), INT32_MIN, INT32_MAX),
   );
-  const minWorldY = clamp(Math.floor(-halfH / camera.zoom + camera.y), INT32_MIN, INT32_MAX);
+  const minWorldY = clamp(Math.floor(screenToWorldY(0, camera, safeH)), INT32_MIN, INT32_MAX);
   const maxWorldY = Math.max(
     minWorldY,
-    clamp(Math.floor((safeH - 1 - halfH) / camera.zoom + camera.y), INT32_MIN, INT32_MAX),
+    clamp(Math.floor(screenToWorldY(safeH - 1, camera, safeH)), INT32_MIN, INT32_MAX),
   );
 
   return {
@@ -97,8 +111,8 @@ export function zoomCameraAt(
 
   const offsetX = localX - viewportWidth / 2;
   const offsetY = localY - viewportHeight / 2;
-  const anchorX = offsetX / camera.zoom + camera.x;
-  const anchorY = offsetY / camera.zoom + camera.y;
+  const anchorX = screenToWorldX(localX, camera, viewportWidth);
+  const anchorY = screenToWorldY(localY, camera, viewportHeight);
 
   return {
     x: clamp(anchorX - offsetX / nextZoom, INT32_MIN, INT32_MAX),
@@ -161,10 +175,10 @@ export function createRenderer(
       return;
     }
 
-    const startX = Math.ceil(-viewportWidth / (2 * camera.zoom) + camera.x);
-    const endX = Math.floor(viewportWidth / (2 * camera.zoom) + camera.x);
-    const startY = Math.ceil(-viewportHeight / (2 * camera.zoom) + camera.y);
-    const endY = Math.floor(viewportHeight / (2 * camera.zoom) + camera.y);
+    const startX = Math.ceil(screenToWorldX(0, camera, viewportWidth));
+    const endX = Math.floor(screenToWorldX(viewportWidth, camera, viewportWidth));
+    const startY = Math.ceil(screenToWorldY(0, camera, viewportHeight));
+    const endY = Math.floor(screenToWorldY(viewportHeight, camera, viewportHeight));
 
     ctx.beginPath();
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
@@ -315,8 +329,8 @@ export function createRenderer(
     },
     screenToWorld(clientX: number, clientY: number): WorldPoint | null {
       const rect = canvas.getBoundingClientRect();
-      const wx = Math.floor((clientX - rect.left - viewportWidth / 2) / camera.zoom + camera.x);
-      const wy = Math.floor((clientY - rect.top - viewportHeight / 2) / camera.zoom + camera.y);
+      const wx = Math.floor(screenToWorldX(clientX - rect.left, camera, viewportWidth));
+      const wy = Math.floor(screenToWorldY(clientY - rect.top, camera, viewportHeight));
       if (wx < INT32_MIN || wx > INT32_MAX || wy < INT32_MIN || wy > INT32_MAX) {
         return null;
       }

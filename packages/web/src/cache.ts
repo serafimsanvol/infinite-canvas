@@ -1,8 +1,6 @@
 import {
   CHUNK_BYTE_LENGTH,
   CHUNK_SIZE,
-  MAX_CHUNKS_PER_REQUEST,
-  MAX_JSON_BODY_BYTES,
   PALETTE,
   chunkId,
   getPixelColor,
@@ -177,29 +175,15 @@ export function createChunkCache(
     },
     getKnownVersions(bounds: ViewportBounds): KnownChunkVersions {
       const known: KnownChunkVersions = {};
-      let totalBytes = JSON.stringify({ ...bounds, known: {} }).length;
-      let count = 0;
-
       for (let cy = bounds.minCy; cy <= bounds.maxCy; cy++) {
         for (let cx = bounds.minCx; cx <= bounds.maxCx; cx++) {
-          if (count >= MAX_CHUNKS_PER_REQUEST) {
-            return known;
-          }
           const key = chunkId(cx, cy);
           const entry = entries.get(key);
-          if (!entry || entry.ver < 1) {
-            continue;
+          if (entry && entry.ver >= 1) {
+            known[key] = entry.ver;
           }
-          const entryBytes = (count > 0 ? 1 : 0) + key.length + 3 + String(entry.ver).length;
-          if (totalBytes + entryBytes > MAX_JSON_BODY_BYTES) {
-            return known;
-          }
-          known[key] = entry.ver;
-          totalBytes += entryBytes;
-          count++;
         }
       }
-
       return known;
     },
     clear(): void {

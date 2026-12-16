@@ -8,6 +8,7 @@ import {
   setPixelColor,
   type ViewportBounds,
 } from '@infinite-canvas/shared';
+import { buildChunksQueryBody } from '../src/api.ts';
 import { createChunkCache, type ChunkSurface } from '../src/cache.ts';
 
 interface StubSurfaceState {
@@ -138,9 +139,13 @@ describe('createChunkCache', () => {
     const known = cache.getKnownVersions(bounds);
     assert.equal(known['0:0'], undefined);
     assert.equal(known[`${bounds.minCx}:${bounds.minCy}`], undefined);
+    assert.equal(Object.keys(known).length, 35);
 
-    const payloadBytes = JSON.stringify({ ...bounds, known }).length;
-    assert.ok(payloadBytes <= MAX_JSON_BODY_BYTES);
-    assert.ok(Object.keys(known).length > 0);
+    const body = buildChunksQueryBody(bounds, known);
+    assert.ok(body.length <= MAX_JSON_BODY_BYTES);
+    const parsed: unknown = JSON.parse(body);
+    assert.ok(typeof parsed === 'object' && parsed !== null && 'known' in parsed);
+    assert.ok(typeof parsed.known === 'object' && parsed.known !== null);
+    assert.ok(Object.keys(parsed.known).length > 0);
   });
 });

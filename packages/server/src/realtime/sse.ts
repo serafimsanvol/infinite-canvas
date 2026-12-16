@@ -1,16 +1,13 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { chunkId, type ViewportBounds } from '@infinite-canvas/shared';
 import { SSE_KEEPALIVE_MS, SSE_RETRY_MAX_MS, SSE_RETRY_MIN_MS } from '../constants.ts';
-import type { Logger } from '../logger.ts';
 import {
   nowEpochMicros,
   recordBroadcastLatencyMs,
   recordSseClientConnected,
   recordSseClientDisconnected,
 } from '../otel.ts';
-
-const SSE_PIXEL_FIELD_COUNT = 6;
-const PUBSUB_PIXEL_FIELD_COUNT = 7;
+import type { PixelBroadcast } from '../redis/pubsub.ts';
 
 export interface SseResponse {
   readonly writableEnded: boolean;
@@ -36,7 +33,7 @@ export interface SseHubOptions {
 export interface SseHub {
   connect(res: SseResponse, playerId: string, bounds: ViewportBounds, cooldownMs: number): string;
   updateViewport(clientId: string, playerId: string, bounds: ViewportBounds): boolean;
-  broadcast(message: string): void;
+  broadcast(event: PixelBroadcast): void;
   closeAll(): void;
   readonly clientCount: number;
 }
@@ -51,48 +48,11 @@ function boundsToChunkIds(bounds: ViewportBounds): Set<string> {
   return ids;
 }
 
-interface ParsedBroadcastMessage {
-  targetChunkId: string;
-  ssePayload: string;
-  placedAtUs: number | null;
-}
-
-function parseBroadcastMessage(message: string): ParsedBroadcastMessage | null {
-  const parts = message.split(',');
-  if (parts.length !== SSE_PIXEL_FIELD_COUNT && parts.length !== PUBSUB_PIXEL_FIELD_COUNT) {
-    return null;
-  }
-
-  const [, , , cx, cy, , rawPlacedAt] = parts;
-  if (!cx || !cy) {
-    return null;
-  }
-
-  let placedAtUs: number | null = null;
-  if (rawPlacedAt !== undefined) {
-    const parsedTs = Number(rawPlacedAt);
-    if (Number.isFinite(parsedTs) && parsedTs > 0) {
-      placedAtUs = parsedTs;
-    }
-  }
-
-  const ssePayload =
-    parts.length === PUBSUB_PIXEL_FIELD_COUNT
-      ? parts.slice(0, SSE_PIXEL_FIELD_COUNT).join(',')
-      : message;
-
-  return {
-    targetChunkId: `${cx}:${cy}`,
-    ssePayload,
-    placedAtUs,
-  };
-}
-
 function isWritable(res: SseResponse): boolean {
   return !res.writableEnded && !res.destroyed;
 }
 
-export function createSseHub(logger: Logger, options?: SseHubOptions): SseHub {
+export function createSseHub(options?: SseHubOptions): SseHub {
   const keepaliveMs = options?.keepaliveMs ?? SSE_KEEPALIVE_MS;
   const clients = new Map<string, SseClient>();
   const chunkSubscribers = new Map<string, Set<SseClient>>();
@@ -210,19 +170,13 @@ export function createSseHub(logger: Logger, options?: SseHubOptions): SseHub {
       return true;
     },
 
-    broadcast(message: string): void {
-      const parsed = parseBroadcastMessage(message);
-      if (!parsed) {
-        logger.warn({ message }, 'Ignoring malformed pixel update message');
-        return;
-      }
-
-      const subscribers = chunkSubscribers.get(parsed.targetChunkId);
+    broadcast(event: PixelBroadcast): void {
+      const subscribers = chunkSubscribers.get(event.chunkId);
       if (!subscribers || subscribers.size === 0) {
         return;
       }
 
-      const frame = `data: ${parsed.ssePayload}\n\n`;
+      const frame = `data: ${event.sseData}\n\n`;
       let delivered = 0;
       for (const client of subscribers) {
         if (isWritable(client.res)) {
@@ -231,8 +185,8 @@ export function createSseHub(logger: Logger, options?: SseHubOptions): SseHub {
         }
       }
 
-      if (delivered > 0 && parsed.placedAtUs !== null) {
-        const latencyMs = Math.max(0, (nowEpochMicros() - parsed.placedAtUs) / 1_000);
+      if (delivered > 0 && event.placedAtUs !== null) {
+        const latencyMs = Math.max(0, (nowEpochMicros() - event.placedAtUs) / 1_000);
         recordBroadcastLatencyMs(latencyMs);
       }
     },

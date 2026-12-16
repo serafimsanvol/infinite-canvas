@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Redis } from 'ioredis';
 import { READY_PING_TIMEOUT_MS } from '../constants.ts';
+import { methodNotAllowed } from '../middleware.ts';
 
 export interface HealthRouterDeps {
   redis: Redis;
@@ -41,9 +42,7 @@ export function createHealthRouter(deps: HealthRouterDeps): Router {
     .get((_req, res) => {
       res.set('Cache-Control', 'no-store').status(200).json({ status: 'ok' });
     })
-    .all((_req, res) => {
-      res.set('Allow', 'GET').status(405).json({ error: 'Method not allowed' });
-    });
+    .all(methodNotAllowed('GET'));
 
   router
     .route('/readyz')
@@ -62,9 +61,7 @@ export function createHealthRouter(deps: HealthRouterDeps): Router {
 
       res.status(200).json({ status: 'ok' });
     })
-    .all((_req, res) => {
-      res.set('Allow', 'GET').status(405).json({ error: 'Method not allowed' });
-    });
+    .all(methodNotAllowed('GET'));
 
   return router;
 }

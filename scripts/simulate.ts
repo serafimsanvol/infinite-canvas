@@ -87,10 +87,27 @@ function percentile(sorted: readonly number[], p: number): number {
   return sorted[idx] ?? 0;
 }
 
+type BotRole = 'normal' | 'spammer' | 'stress';
+
+async function computeBotDelayMs(role: BotRole, res: Response): Promise<number> {
+  if (role === 'normal' && res.status === 200) {
+    const parsed = pixelWriteResponseSchema.safeParse(await res.json());
+    const cooldownMs = parsed.success ? parsed.data.cooldownMs : 5_000;
+    return cooldownMs + randomInt(100, 600);
+  }
+  if (role === 'normal' && res.status === 429) {
+    const parsed = apiErrorResponseSchema.safeParse(await res.json());
+    const waitMs = parsed.success && parsed.data.retryAfterMs ? parsed.data.retryAfterMs : 1_000;
+    return waitMs + randomInt(50, 250);
+  }
+  await res.arrayBuffer();
+  return role === 'spammer' ? randomInt(150, 450) : 0;
+}
+
 /* oxlint-disable no-await-in-loop -- bot and SSE viewer loops execute sequential I/O by design */
 async function runPainterBot(
   config: SimulatorConfig,
-  role: 'normal' | 'spammer' | 'stress',
+  role: BotRole,
   stats: SimulatorStats,
   signal: AbortSignal,
 ): Promise<void> {
@@ -115,6 +132,7 @@ async function runPainterBot(
         method: 'POST',
         headers,
         body: JSON.stringify({ x, y, color }),
+        signal,
       });
       stats.latenciesMs.push(performance.now() - startedAt);
 
@@ -123,33 +141,15 @@ async function runPainterBot(
         cookie = nextCookie;
       }
 
-      if (res.status === 200) {
-        stats.placed200 += 1;
-        if (role === 'normal') {
-          const parsed = pixelWriteResponseSchema.safeParse(await res.json());
-          const cooldownMs = parsed.success ? parsed.data.cooldownMs : 5_000;
-          await sleep(cooldownMs + randomInt(100, 600), signal);
+      if (res.status === 200 || res.status === 429) {
+        if (res.status === 200) {
+          stats.placed200 += 1;
         } else {
-          await res.arrayBuffer();
-          if (role === 'spammer') {
-            await sleep(randomInt(150, 450), signal);
-          }
+          stats.rejected429 += 1;
         }
-        continue;
-      }
-
-      if (res.status === 429) {
-        stats.rejected429 += 1;
-        if (role === 'normal') {
-          const parsed = apiErrorResponseSchema.safeParse(await res.json());
-          const waitMs =
-            parsed.success && parsed.data.retryAfterMs ? parsed.data.retryAfterMs : 1_000;
-          await sleep(waitMs + randomInt(50, 250), signal);
-        } else {
-          await res.arrayBuffer();
-          if (role === 'spammer') {
-            await sleep(randomInt(150, 450), signal);
-          }
+        const delayMs = await computeBotDelayMs(role, res);
+        if (delayMs > 0) {
+          await sleep(delayMs, signal);
         }
         continue;
       }
@@ -175,6 +175,7 @@ async function runSseViewer(
   let bounds = { minCx: -1, maxCx: 0, minCy: -1, maxCy: 0 };
 
   while (!signal.aborted) {
+    let shiftTimer: NodeJS.Timeout | null = null;
     try {
       const streamUrl =
         `${config.targetUrl}/api/stream?minCx=${bounds.minCx}&maxCx=${bounds.maxCx}` +
@@ -204,7 +205,40 @@ async function runSseViewer(
       const decoder = new TextDecoder();
       let buffer = '';
       let clientId: string | null = null;
-      let lastViewportShift = performance.now();
+
+      shiftTimer = setInterval(() => {
+        if (!clientId || !cookie || signal.aborted) {
+          return;
+        }
+        const shiftX = randomInt(-1, 1);
+        const shiftY = randomInt(-1, 1);
+        bounds = {
+          minCx: shiftX,
+          maxCx: shiftX + 1,
+          minCy: shiftY,
+          maxCy: shiftY + 1,
+        };
+        void (async () => {
+          try {
+            const vpRes = await fetch(`${config.targetUrl}/api/stream/${clientId}/viewport`, {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json', cookie },
+              body: JSON.stringify(bounds),
+              signal,
+            });
+            if (vpRes.status === 204) {
+              stats.viewportUpdates += 1;
+            } else {
+              stats.errors += 1;
+            }
+          } catch {
+            if (!signal.aborted) {
+              stats.errors += 1;
+            }
+          }
+        })();
+      }, 4_000);
+      shiftTimer.unref();
 
       while (!signal.aborted) {
         const { done, value } = await reader.read();
@@ -224,38 +258,19 @@ async function runSseViewer(
           if (frame.startsWith('event: init\n')) {
             const dataLine = frame.split('\n')[1] ?? '';
             if (dataLine.startsWith('data: ')) {
-              const parsed = sseInitEventSchema.safeParse(
-                JSON.parse(dataLine.slice('data: '.length)),
-              );
-              if (parsed.success) {
-                clientId = parsed.data.clientId;
+              try {
+                const parsed = sseInitEventSchema.safeParse(
+                  JSON.parse(dataLine.slice('data: '.length)),
+                );
+                if (parsed.success) {
+                  clientId = parsed.data.clientId;
+                }
+              } catch {
+                stats.errors += 1;
               }
             }
           } else if (frame.startsWith('data: ')) {
             stats.sseEvents += 1;
-          }
-        }
-
-        if (clientId && cookie && performance.now() - lastViewportShift >= 4_000) {
-          lastViewportShift = performance.now();
-          const shiftX = randomInt(-1, 1);
-          const shiftY = randomInt(-1, 1);
-          bounds = {
-            minCx: shiftX,
-            maxCx: shiftX + 1,
-            minCy: shiftY,
-            maxCy: shiftY + 1,
-          };
-          const vpRes = await fetch(`${config.targetUrl}/api/stream/${clientId}/viewport`, {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json', cookie },
-            body: JSON.stringify(bounds),
-            signal,
-          });
-          if (vpRes.status === 204) {
-            stats.viewportUpdates += 1;
-          } else {
-            stats.errors += 1;
           }
         }
       }
@@ -265,6 +280,10 @@ async function runSseViewer(
       }
       stats.errors += 1;
       await sleep(300, signal);
+    } finally {
+      if (shiftTimer !== null) {
+        clearInterval(shiftTimer);
+      }
     }
   }
 }

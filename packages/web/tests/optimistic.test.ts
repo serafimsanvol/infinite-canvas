@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { boundsEqual, shouldApplyPixelEvent } from '../src/network.ts';
+import { boundsEqual } from '../src/network.ts';
 import { createPendingPixelTracker } from '../src/optimistic.ts';
 
 describe('createPendingPixelTracker', () => {
@@ -12,6 +12,18 @@ describe('createPendingPixelTracker', () => {
     assert.ok(reverted);
     assert.equal(reverted.prevColor, 0);
     assert.equal(tracker.size, 0);
+  });
+
+  it('preserves original prevColor and baseVer when overwriting an in-flight pixel', () => {
+    const tracker = createPendingPixelTracker();
+    const first = tracker.record(10, 10, 0, 0, 0, 5, 3);
+    const second = tracker.record(10, 10, 0, 0, 5, 9, 3);
+
+    assert.equal(tracker.rollback(10, 10, first.seq), null);
+    const reverted = tracker.rollback(10, 10, second.seq);
+    assert.ok(reverted);
+    assert.equal(reverted.prevColor, 0);
+    assert.equal(reverted.baseVer, 3);
   });
 
   it('does not roll back when a newer SSE update overwrote the same pixel', () => {
@@ -48,11 +60,7 @@ describe('createPendingPixelTracker', () => {
 });
 
 describe('network sync helpers', () => {
-  it('filters pixel versions and compares viewport bounds', () => {
-    assert.equal(shouldApplyPixelEvent(5, 5), false);
-    assert.equal(shouldApplyPixelEvent(4, 5), false);
-    assert.equal(shouldApplyPixelEvent(6, 5), true);
-
+  it('compares viewport bounds', () => {
     assert.equal(
       boundsEqual(
         { minCx: -1, maxCx: 1, minCy: -2, maxCy: 2 },

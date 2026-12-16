@@ -39,9 +39,9 @@ export async function createTestHarness(options: TestHarnessOptions = {}): Promi
   const redis = createRedisClient(config.redisUrl, logger);
   await redis.flushdb();
 
-  const sseHub = createSseHub(logger, { keepaliveMs: options.keepaliveMs ?? 0 });
-  const pubsub = startPixelPubSub(config.redisUrl, logger, (message) => {
-    sseHub.broadcast(message);
+  const sseHub = createSseHub({ keepaliveMs: options.keepaliveMs ?? 0 });
+  const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
+    sseHub.broadcast(event);
   });
   await pubsub.ready;
 
