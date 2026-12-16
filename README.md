@@ -2,6 +2,8 @@
 
 Real-time collaborative pixel canvas on an unbounded `int32` 2D grid (`128×128` 4-bit chunks, 16-color palette, per-player cooldowns, SSE over HTTP/2, Redis persistence, and OpenTelemetry observability).
 
+**Live:** https://canvas.compress.cat/
+
 ## System & Data Flow
 
 ```mermaid
