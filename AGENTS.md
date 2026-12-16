@@ -2,7 +2,7 @@
 
 ## Architecture Source of Truth
 
-- Follow all decisions in `.decisions/01-stack-and-canvas.md` through `.decisions/06-ops-and-observability.md`.
+- Follow all decisions in `DECISIONS.md`.
 - Do not introduce UI frameworks or extra unit-test frameworks (use `node:test` for unit/integration and `@playwright/test` for browser E2E).
 - Ask before changing any core decision (chunk layout, Redis persistence, SSE protocol, cookie identity, or `minZoom`).
 
