@@ -11,7 +11,7 @@ flowchart TD
     browser["Browser Client (HTML5 Canvas + OffscreenCanvas LRU)"]
     caddy["Caddy Reverse Proxy (HTTPS + HTTP/2 + gzip)"]
 
-    subgraph app["Node.js Service (TypeScript + node:http)"]
+    subgraph app["Node.js Service (TypeScript + Express 5)"]
         auth["Auth Middleware (HMAC-SHA256 HttpOnly Cookie)"]
         api["HTTP Handlers (/api/chunks, /api/pixels, /healthz, /readyz)"]
         sse["SSE Fan-Out Manager (Map of chunk to clients)"]
@@ -86,11 +86,11 @@ sequenceDiagram
 
 ## Architecture Decisions
 
-Detailed decisions and trade-offs live in `.decisions/`:
+Detailed architecture decisions, trade-offs, and the 50,000-player scaling path live in [DECISIONS.md](DECISIONS.md):
 
-- [01-stack-and-canvas.md](.decisions/01-stack-and-canvas.md) — TypeScript (`node:http`, `node:test`), vanilla `<canvas>`, 16-color palette, `minZoom = 4` (150k visible pixel cap)
-- [02-storage-and-chunks.md](.decisions/02-storage-and-chunks.md) — Redis-only persistence (`AOF everysec` + `RDB`), `128×128` 4-bit chunks, `int32` coordinates
-- [03-realtime-and-api.md](.decisions/03-realtime-and-api.md) — SSE over HTTP/2, per-chunk version sync (`cver:{cx:cy}`), HTTP API contract (JSON + base64)
-- [04-identity-and-cooldowns.md](.decisions/04-identity-and-cooldowns.md) — Signed `HttpOnly` cookie `player_id`, 2-step atomic Redis cooldown, clock-skew immunity
-- [05-frontend.md](.decisions/05-frontend.md) — `OffscreenCanvas` chunk cache, 1,024-chunk LRU eviction, optimistic placement with safe rollback
-- [06-ops-and-observability.md](.decisions/06-ops-and-observability.md) — OpenTelemetry (local `otel-lgtm` + prod Grafana Cloud), `/healthz` & `/readyz`, graceful shutdown, Caddy + CI/CD + Hetzner VPS, tests & load simulator
+- **Canvas representation** — `128×128` 4-bit Redis `BITFIELD` chunks (`int32` coordinates), 16-color palette, `minZoom = 4` (150k visible pixel cap), hybrid Redis persistence (`AOF everysec` + `RDB`)
+- **Player identity & cooldowns** — HMAC-SHA256 signed `HttpOnly` cookie `player_id`, 2-step atomic Redis `SET NX PX` + Lua write, `PTTL` clock-skew immunity, failure rollback
+- **Real-time protocol & sync** — SSE over HTTP/2, subscribe-first + per-chunk `cver:{cx:cy}` gap-free sync, `QUERY /api/chunks` + JSON/base64 contract
+- **Observability & Ops** — OpenTelemetry traces/metrics (local `otel-lgtm` + prod Grafana Cloud), `/healthz` & `/readyz`, graceful shutdown with SSE `retry` jitter, Caddy + GitHub Actions CI/CD + Hetzner VPS
+- **Scaling path (50k players)** — Failure order on single VPS and staged evolution (horizontal SSE + micro-batching → Redis vertical + read replicas + regional Pub/Sub → Redis Cluster + cold tiering)
+- **Stack, Frontend & DX** — Express 5 monorepo, vanilla `<canvas>` with `OffscreenCanvas` 1,024-chunk LRU cache, optimistic rollback, mock-free 3-tier tests, and load simulator

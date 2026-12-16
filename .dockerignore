@@ -1,7 +1,6 @@
 .git
 .github
 .local
-.decisions
 .DS_Store
 .env
 .env.*
@@ -21,6 +20,7 @@ coverage
 *.pdf
 *.svg
 README.md
+DECISIONS.md
 AGENTS.md
 Makefile
 docker-compose.yml
