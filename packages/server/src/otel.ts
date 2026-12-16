@@ -149,9 +149,13 @@ export function recordCooldownRejection(): void {
   getCanvasMetrics().cooldownRejections.add(1);
 }
 
-export function addActiveSseClients(delta: number): void {
-  if (delta !== 0) {
-    getCanvasMetrics().activeSseClients.add(delta);
+export function recordSseClientConnected(): void {
+  getCanvasMetrics().activeSseClients.add(1);
+}
+
+export function recordSseClientDisconnected(count = 1): void {
+  if (count > 0) {
+    getCanvasMetrics().activeSseClients.add(-count);
   }
 }
 

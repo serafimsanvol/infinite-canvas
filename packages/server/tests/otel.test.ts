@@ -9,13 +9,14 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import {
-  addActiveSseClients,
   initTelemetry,
   isHealthProbeUrl,
   nowEpochMicros,
   recordBroadcastLatencyMs,
   recordCooldownRejection,
   recordPixelPlaced,
+  recordSseClientConnected,
+  recordSseClientDisconnected,
   recordViewportChunksFetched,
 } from '../src/otel.ts';
 
@@ -64,8 +65,10 @@ describe('otel helpers', () => {
       recordPixelPlaced();
       recordPixelPlaced();
       recordCooldownRejection();
-      addActiveSseClients(3);
-      addActiveSseClients(-1);
+      recordSseClientConnected();
+      recordSseClientConnected();
+      recordSseClientConnected();
+      recordSseClientDisconnected();
       recordBroadcastLatencyMs(12.5);
       recordBroadcastLatencyMs(-4);
       recordViewportChunksFetched(4);
