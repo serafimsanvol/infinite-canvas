@@ -47,12 +47,15 @@ async function readErrorDetails(
   return { message: `HTTP ${res.status}`, retryAfterMs: null };
 }
 
-async function requestJson(url: string, init: RequestInit): Promise<unknown> {
+async function request(url: string, init: RequestInit): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(url, init);
-  } catch {
-    throw new Error('network error');
+  } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new Error('network error', { cause: err });
   }
 
   if (!res.ok) {
@@ -60,20 +63,40 @@ async function requestJson(url: string, init: RequestInit): Promise<unknown> {
     throw new ApiError(message, res.status, retryAfterMs);
   }
 
+  return res;
+}
+
+async function requestJson(url: string, init: RequestInit): Promise<unknown> {
+  const res = await request(url, init);
   return res.json();
 }
 
 export async function fetchChunks(
   bounds: ViewportBounds,
   known?: Readonly<KnownChunkVersions>,
+  signal?: AbortSignal,
 ): Promise<ChunkPayload[]> {
   const payload = known && Object.keys(known).length > 0 ? { ...bounds, known } : bounds;
   const body = await requestJson('/api/chunks', {
     method: 'QUERY',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   });
   return chunksResponseSchema.parse(body).chunks;
+}
+
+export async function updateStreamViewport(
+  clientId: string,
+  bounds: ViewportBounds,
+  signal?: AbortSignal,
+): Promise<void> {
+  await request(`/api/stream/${encodeURIComponent(clientId)}/viewport`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(bounds),
+    signal,
+  });
 }
 
 export async function postPixel(x: number, y: number, color: number): Promise<PixelWriteResponse> {

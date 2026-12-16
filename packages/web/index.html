@@ -8,13 +8,49 @@
   </head>
   <body>
     <canvas id="canvas" aria-label="Collaborative pixel canvas"></canvas>
-    <footer class="toolbar" role="toolbar" aria-label="Canvas controls">
-      <div id="palette" class="palette" role="radiogroup" aria-label="Color palette"></div>
-      <div class="meta">
+
+    <header class="hud-panel hud-top-left" aria-label="Coordinates and navigation">
+      <div class="hud-readout">
         <span id="coords" class="coords">(0, 0)</span>
-        <span id="status" class="status" role="status" aria-live="polite"></span>
+        <span id="zoom" class="zoom">10×</span>
       </div>
+      <form id="jump-form" class="jump-form" novalidate>
+        <input
+          id="jump-x"
+          class="jump-input"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          placeholder="x"
+          aria-label="Jump X coordinate"
+        />
+        <input
+          id="jump-y"
+          class="jump-input"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          placeholder="y"
+          aria-label="Jump Y coordinate"
+        />
+        <button type="submit" class="jump-btn">Go</button>
+      </form>
+      <span id="jump-error" class="jump-error" role="alert"></span>
+    </header>
+
+    <aside class="hud-panel hud-top-right" aria-label="Connection and cooldown status">
+      <div id="sse-status" class="sse-status" data-state="connecting" aria-live="polite">
+        <span class="sse-dot" aria-hidden="true"></span>
+        <span id="sse-label" class="sse-label">Connecting</span>
+      </div>
+      <span id="cooldown" class="cooldown" role="status" aria-live="polite"></span>
+      <span id="notice" class="notice" role="status" aria-live="polite"></span>
+    </aside>
+
+    <footer class="toolbar" role="toolbar" aria-label="Color palette">
+      <div id="palette" class="palette" role="radiogroup" aria-label="Color palette"></div>
     </footer>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
