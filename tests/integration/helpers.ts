@@ -15,12 +15,14 @@ export const TEST_REDIS_URL = process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6
 export interface TestHarnessOptions {
   cooldownMs?: number;
   keepaliveMs?: number;
+  readyPingTimeoutMs?: number;
 }
 
 export interface TestHarness {
   baseUrl: string;
   redis: Redis;
   sseHub: SseHub;
+  setShuttingDown(value: boolean): void;
   flushRedis(): Promise<void>;
   close(): Promise<void>;
 }
@@ -43,7 +45,18 @@ export async function createTestHarness(options: TestHarnessOptions = {}): Promi
   });
   await pubsub.ready;
 
-  const app = createApp({ config, logger, redis, sseHub });
+  let shuttingDown = false;
+
+  const app = createApp({
+    config,
+    logger,
+    redis,
+    sseHub,
+    isShuttingDown: () => shuttingDown,
+    ...(options.readyPingTimeoutMs !== undefined
+      ? { readyPingTimeoutMs: options.readyPingTimeoutMs }
+      : {}),
+  });
   const server: Server = await new Promise((resolve) => {
     const started = app.listen(0, '127.0.0.1', () => resolve(started));
   });
@@ -56,6 +69,9 @@ export async function createTestHarness(options: TestHarnessOptions = {}): Promi
     baseUrl,
     redis,
     sseHub,
+    setShuttingDown(value: boolean): void {
+      shuttingDown = value;
+    },
     async flushRedis(): Promise<void> {
       await redis.flushdb();
     },

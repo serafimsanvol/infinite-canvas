@@ -1,6 +1,7 @@
 import { chunksQuerySchema } from '@infinite-canvas/shared';
 import { Router } from 'express';
 import type { Redis } from 'ioredis';
+import { recordViewportChunksFetched, tagActiveHttpRoute } from '../otel.ts';
 import { readChunks } from '../redis/chunks.ts';
 
 export function createChunksRouter(redis: Redis): Router {
@@ -11,8 +12,10 @@ export function createChunksRouter(redis: Redis): Router {
   }
 
   router.query('/', async (req, res) => {
+    tagActiveHttpRoute('QUERY', '/api/chunks');
     const { minCx, maxCx, minCy, maxCy, known } = chunksQuerySchema.parse(req.body);
     const chunks = await readChunks(redis, minCx, maxCx, minCy, maxCy, known);
+    recordViewportChunksFetched(chunks.length);
     res.json({ chunks });
   });
 

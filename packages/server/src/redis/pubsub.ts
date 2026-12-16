@@ -49,7 +49,11 @@ export function startPixelPubSub(
     subscriber,
     ready,
     async close(): Promise<void> {
-      await subscriber.quit();
+      if (subscriber.status === 'ready') {
+        await subscriber.quit();
+      } else {
+        subscriber.disconnect();
+      }
     },
   };
 }

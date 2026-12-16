@@ -17,7 +17,7 @@ const envSchema = z
     COOKIE_SECRET: z.string().optional(),
     REDIS_URL: z.string().default('redis://localhost:6379'),
     OTEL_SERVICE_NAME: z.string().default('infinite-canvas'),
-    OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default('http://localhost:4318'),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && !data.COOKIE_SECRET) {
