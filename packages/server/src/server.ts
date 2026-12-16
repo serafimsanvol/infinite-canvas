@@ -1,24 +1,54 @@
-import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { createLogger } from './logger.ts';
-import { createSseHub } from './realtime/sse.ts';
-import { createRedisClient } from './redis/client.ts';
-import { startPixelPubSub } from './redis/pubsub.ts';
+import { initTelemetry } from './otel.ts';
 
 const config = loadConfig();
+const telemetry = initTelemetry(config);
+
+const [
+  { createApp },
+  { createLogger },
+  { createSseHub },
+  { createRedisClient },
+  { startPixelPubSub },
+] = await Promise.all([
+  import('./app.ts'),
+  import('./logger.ts'),
+  import('./realtime/sse.ts'),
+  import('./redis/client.ts'),
+  import('./redis/pubsub.ts'),
+]);
+
 const logger = createLogger(config.logLevel);
 const redis = createRedisClient(config.redisUrl, logger);
 const sseHub = createSseHub(logger);
 const pubsub = startPixelPubSub(config.redisUrl, logger, (message) => {
   sseHub.broadcast(message);
 });
-const app = createApp({ config, logger, redis, sseHub });
-
-const server = app.listen(config.port, config.host, () => {
-  logger.info({ host: config.host, port: config.port }, 'Server listening');
-});
 
 let isShuttingDown = false;
+
+const app = createApp({
+  config,
+  logger,
+  redis,
+  sseHub,
+  isShuttingDown: () => isShuttingDown,
+});
+
+const server = app.listen(config.port, config.host, () => {
+  logger.info(
+    { host: config.host, port: config.port, otelEnabled: telemetry.enabled },
+    'Server listening',
+  );
+});
+
+const closeRedisClient = async (): Promise<void> => {
+  if (redis.status === 'ready') {
+    await redis.quit();
+  } else {
+    redis.disconnect();
+  }
+};
 
 const shutdown = (signal: NodeJS.Signals): void => {
   if (isShuttingDown) {
@@ -39,21 +69,30 @@ const shutdown = (signal: NodeJS.Signals): void => {
     if (closeErr) {
       logger.error({ err: closeErr }, 'Error closing HTTP server');
     }
-    const closeRedis = async (): Promise<void> => {
+
+    const finishShutdown = async (): Promise<void> => {
       try {
-        const results = await Promise.allSettled([pubsub.close(), redis.quit()]);
+        const results = await Promise.allSettled([pubsub.close(), closeRedisClient()]);
         for (const result of results) {
           if (result.status === 'rejected') {
             logger.error({ err: result.reason }, 'Error closing Redis connection');
           }
+        }
+
+        try {
+          await telemetry.shutdown();
+        } catch (err: unknown) {
+          logger.error({ err }, 'Error flushing OpenTelemetry SDK');
         }
       } finally {
         clearTimeout(forceTimer);
         process.exit(closeErr ? 1 : 0);
       }
     };
-    void closeRedis();
+
+    void finishShutdown();
   });
+
   server.closeIdleConnections();
 };
 

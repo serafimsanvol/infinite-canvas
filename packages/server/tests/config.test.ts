@@ -15,6 +15,7 @@ describe('parseConfig', () => {
 
     const dev = parseConfig({});
     assert.ok(dev.cookieSecret.length > 0);
+    assert.equal(dev.otelExporterOtlpEndpoint, undefined);
   });
 
   it('normalizes whitespace/case and rejects invalid values', () => {
@@ -22,11 +23,17 @@ describe('parseConfig', () => {
       PORT: ' 8080 ',
       LOG_LEVEL: 'DEBUG',
       COOLDOWN_MS: '0',
+      OTEL_EXPORTER_OTLP_ENDPOINT: ' http://otel-lgtm:4318 ',
     });
 
     assert.equal(config.port, 8080);
     assert.equal(config.logLevel, 'debug');
     assert.equal(config.cooldownMs, 0);
+    assert.equal(config.otelExporterOtlpEndpoint, 'http://otel-lgtm:4318');
+    assert.equal(
+      parseConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: '   ' }).otelExporterOtlpEndpoint,
+      undefined,
+    );
 
     assert.throws(() => parseConfig({ PORT: '0' }), /PORT/);
     assert.throws(() => parseConfig({ PORT: '65536' }), /PORT/);

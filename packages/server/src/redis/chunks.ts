@@ -6,6 +6,7 @@ import {
 } from '@infinite-canvas/shared';
 import type { Redis, Result } from 'ioredis';
 import { PIXELS_PUBSUB_CHANNEL } from '../constants.ts';
+import { nowEpochMicros, withSpan } from '../otel.ts';
 
 export function chunkKey(cx: number, cy: number): string {
   return `chunk:{${cx}:${cy}}`;
@@ -20,7 +21,7 @@ const WRITE_PIXEL_COMMAND = 'writePixel';
 export const WRITE_PIXEL_SCRIPT = `
 redis.call('BITFIELD', KEYS[1], 'SET', 'u4', '#' .. ARGV[1], ARGV[2])
 local ver = redis.call('INCR', KEYS[2])
-local msg = ARGV[4] .. ',' .. ARGV[5] .. ',' .. ARGV[2] .. ',' .. ARGV[6] .. ',' .. ARGV[7] .. ',' .. ver
+local msg = ARGV[4] .. ',' .. ARGV[5] .. ',' .. ARGV[2] .. ',' .. ARGV[6] .. ',' .. ARGV[7] .. ',' .. ver .. ',' .. ARGV[8]
 redis.call('PUBLISH', ARGV[3], msg)
 return ver
 `.trim();
@@ -37,6 +38,7 @@ declare module 'ioredis' {
       y: number,
       cx: number,
       cy: number,
+      placedAtUs: number,
     ): Result<number | string, Context>;
   }
 }
@@ -52,6 +54,7 @@ export async function writePixel(
   x: number,
   y: number,
   color: number,
+  placedAtUs: number = nowEpochMicros(),
 ): Promise<WritePixelResult> {
   if (typeof redis[WRITE_PIXEL_COMMAND] !== 'function') {
     redis.defineCommand(WRITE_PIXEL_COMMAND, {
@@ -61,19 +64,30 @@ export async function writePixel(
   }
 
   const { cx, cy, bitIndex } = pixelToChunk(x, y);
-  const ver = await redis[WRITE_PIXEL_COMMAND](
-    chunkKey(cx, cy),
-    chunkVersionKey(cx, cy),
-    bitIndex,
-    color,
-    PIXELS_PUBSUB_CHANNEL,
-    x,
-    y,
-    cx,
-    cy,
-  );
+  const id = chunkId(cx, cy);
 
-  return { cx, cy, ver: Number(ver) };
+  return withSpan(
+    'redis.pixel.write',
+    { 'canvas.chunk_id': id, 'canvas.color': color },
+    async (span) => {
+      const rawVer = await redis[WRITE_PIXEL_COMMAND](
+        chunkKey(cx, cy),
+        chunkVersionKey(cx, cy),
+        bitIndex,
+        color,
+        PIXELS_PUBSUB_CHANNEL,
+        x,
+        y,
+        cx,
+        cy,
+        placedAtUs,
+      );
+      const ver = Number(rawVer);
+      span.setAttribute('canvas.chunk_version', ver);
+      span.addEvent('redis.publish', { 'messaging.destination.name': PIXELS_PUBSUB_CHANNEL });
+      return { cx, cy, ver };
+    },
+  );
 }
 
 export async function readChunks(
@@ -98,7 +112,11 @@ export async function readChunks(
     return [];
   }
 
-  const verValues = await redis.mget(...verKeys);
+  const verValues = await withSpan(
+    'redis.chunks.mget_versions',
+    { 'canvas.chunks_requested': coords.length },
+    () => redis.mget(...verKeys),
+  );
   const existing: Array<{ cx: number; cy: number; ver: number }> = [];
   const existingChunkKeys: string[] = [];
 
@@ -130,7 +148,11 @@ export async function readChunks(
     return [];
   }
 
-  const buffers = await redis.mgetBuffer(...existingChunkKeys);
+  const buffers = await withSpan(
+    'redis.chunks.mget_data',
+    { 'canvas.chunks_to_fetch': existing.length },
+    () => redis.mgetBuffer(...existingChunkKeys),
+  );
   const chunks: ChunkPayload[] = [];
 
   for (let i = 0; i < existing.length; i++) {

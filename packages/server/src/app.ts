@@ -6,6 +6,7 @@ import { MAX_JSON_BODY_BYTES } from '@infinite-canvas/shared';
 import type { Logger } from './logger.ts';
 import { createErrorHandler, createRequestLogger } from './middleware.ts';
 import { createSseHub, type SseHub } from './realtime/sse.ts';
+import { createHealthRouter } from './routes/health.ts';
 import { createApiRouter } from './routes/index.ts';
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -15,6 +16,8 @@ export interface AppDeps {
   logger: Logger;
   redis: Redis;
   sseHub?: SseHub;
+  isShuttingDown?: () => boolean;
+  readyPingTimeoutMs?: number;
   publicDir?: string;
 }
 
@@ -24,6 +27,13 @@ export function createApp(deps: AppDeps): Express {
   const sseHub = deps.sseHub ?? createSseHub(deps.logger);
 
   app.use(createRequestLogger(deps.logger));
+  app.use(
+    createHealthRouter({
+      redis: deps.redis,
+      isShuttingDown: deps.isShuttingDown ?? (() => false),
+      ...(deps.readyPingTimeoutMs !== undefined ? { pingTimeoutMs: deps.readyPingTimeoutMs } : {}),
+    }),
+  );
   app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
   app.use(
     '/api',

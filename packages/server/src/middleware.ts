@@ -2,6 +2,7 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { MAX_JSON_BODY_BYTES } from '@infinite-canvas/shared';
 import type { Logger } from './logger.ts';
+import { isHealthProbeUrl } from './otel.ts';
 
 function formatZodError(err: ZodError): string {
   const issue = err.issues[0];
@@ -21,6 +22,11 @@ function getHttpErrorStatus(err: unknown): number | undefined {
 
 export function createRequestLogger(logger: Logger): RequestHandler {
   return (req, res, next) => {
+    if (isHealthProbeUrl(req.originalUrl)) {
+      next();
+      return;
+    }
+
     const startNs = process.hrtime.bigint();
     res.on('finish', () => {
       const durationMs = Number(process.hrtime.bigint() - startNs) / 1e6;
