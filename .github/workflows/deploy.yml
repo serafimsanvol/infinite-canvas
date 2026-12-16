@@ -91,7 +91,7 @@ jobs:
 
           ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" "mkdir -p /opt/infinite-canvas/ops"
           rsync -az -e "$SSH_CMD" docker-compose.yml "${SSH_USER}@${VPS_HOST}:/opt/infinite-canvas/docker-compose.yml"
-          rsync -az --delete -e "$SSH_CMD" ops/ "${SSH_USER}@${VPS_HOST}:/opt/infinite-canvas/ops/"
+          rsync -az --delete --exclude 'grafana/' -e "$SSH_CMD" ops/ "${SSH_USER}@${VPS_HOST}:/opt/infinite-canvas/ops/"
 
       - name: Pull image and deploy stack on VPS
         env:

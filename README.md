@@ -22,7 +22,7 @@ flowchart TD
         pubsub["Pub/Sub (pixels:updates)"]
     end
 
-    lgtm["grafana/otel-lgtm (OTLP Collector + Tempo + Prometheus + Grafana)"]
+    lgtm["OTLP Backend (Local: grafana/otel-lgtm / Prod: Grafana Cloud)"]
 
     browser -- "POST /api/pixels, QUERY /api/chunks, PUT /viewport" --> caddy
     caddy -- "HTTP" --> auth
@@ -91,4 +91,4 @@ Detailed decisions and trade-offs live in `.decisions/`:
 - [03-realtime-and-api.md](.decisions/03-realtime-and-api.md) — SSE over HTTP/2, per-chunk version sync (`cver:{cx:cy}`), HTTP API contract (JSON + base64)
 - [04-identity-and-cooldowns.md](.decisions/04-identity-and-cooldowns.md) — Signed `HttpOnly` cookie `player_id`, 2-step atomic Redis cooldown, clock-skew immunity
 - [05-frontend.md](.decisions/05-frontend.md) — `OffscreenCanvas` chunk cache, 1,024-chunk LRU eviction, optimistic placement with safe rollback
-- [06-ops-and-observability.md](.decisions/06-ops-and-observability.md) — OpenTelemetry + `grafana/otel-lgtm`, `/healthz` & `/readyz`, graceful shutdown, Caddy + CI/CD + Hetzner VPS, tests & load simulator
+- [06-ops-and-observability.md](.decisions/06-ops-and-observability.md) — OpenTelemetry (local `otel-lgtm` + prod Grafana Cloud), `/healthz` & `/readyz`, graceful shutdown, Caddy + CI/CD + Hetzner VPS, tests & load simulator

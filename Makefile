@@ -1,10 +1,12 @@
 .PHONY: run down dev-server dev-web build lint format format-check typecheck check test test-unit test-integration test-e2e simulate simulate-stress
 
+COMPOSE_LOCAL := docker compose -f docker-compose.yml -f docker-compose.local.yml
+
 run:
-	docker compose up --build
+	$(COMPOSE_LOCAL) up --build
 
 down:
-	docker compose down
+	$(COMPOSE_LOCAL) down
 
 dev-server:
 	npm run dev:server

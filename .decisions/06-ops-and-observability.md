@@ -1,8 +1,8 @@
 # 06. Observability, Ops, CI/CD & DX
 
-## OpenTelemetry & Local Pipeline
+## OpenTelemetry & Pipeline
 
-**Decision:** Instrument the Node.js service with OpenTelemetry (OTLP export via `OTEL_EXPORTER_OTLP_ENDPOINT`) and run `grafana/otel-lgtm` as a single all-in-one observability container in `docker compose up` with pre-provisioned Grafana dashboards.
+**Decision:** Instrument the Node.js service with OpenTelemetry (OTLP HTTP export via `OTEL_EXPORTER_OTLP_ENDPOINT` and optional `OTEL_EXPORTER_OTLP_HEADERS` / `OTEL_RESOURCE_ATTRIBUTES`). Run `grafana/otel-lgtm` as a local-only observability overlay (`docker-compose.local.yml`, Grafana at `http://localhost:3001`) for zero-key development, and export production telemetry directly to **Grafana Cloud Free Tier** (native OTLP HTTP) with zero monitoring containers on the VPS.
 
 **Prioritized Signals:**
 
@@ -11,8 +11,9 @@
 
 **Trade-offs:**
 
-- Single container (`otel-lgtm`) delivers zero-key local DX (Tempo + Prometheus + Grafana out of the box) within the 7–8h timebox while staying 100% vendor-agnostic (pointing `OTEL_EXPORTER_OTLP_ENDPOINT` to Datadog OTLP intake requires zero code changes).
-- Hides the internal OTel Collector config compared to separate Collector + Jaeger + Prometheus containers and uses ~400–600 MB RAM.
+- Local `otel-lgtm` via `docker-compose.local.yml` keeps zero-key offline DX (`make run`) and prevents `make simulate-stress` from consuming SaaS quotas, while keeping `docker-compose.yml` and `ops/Caddyfile` free of monitoring services.
+- Offloading production telemetry to Grafana Cloud Free Tier (50 GB/mo traces, 10k active metric series, 14-day retention) avoids self-hosting monitoring on the VPS, reuses `ops/grafana/infinite-canvas.json`, and stays 100% vendor-agnostic via standard OTLP env vars. (Datadog's free tier is infrastructure-only and excludes APM/traces and custom OTLP metrics.)
+- When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset in production, `initTelemetry` cleanly no-ops while structured JSON logs remain available on stdout (`docker compose logs app`).
 
 ## Health, Readiness & Graceful Shutdown
 
@@ -30,18 +31,18 @@
 
 ## Reverse Proxy, CI/CD & Deployment
 
-**Decision:** Place Caddy in front of Node.js for automatic HTTPS, HTTP/2 multiplexing, and unbuffered SSE streaming (`flush_interval -1`); run lint, tests (with a Redis service container), and container image builds/pushes to GHCR in GitHub Actions; deploy the full Docker Compose stack (`Caddy + Node.js + Redis + grafana/otel-lgtm`) live on a single Hetzner Linux VPS (`2 vCPU, 4 GB RAM, 40 GB SSD`).
+**Decision:** Place Caddy in front of Node.js for automatic HTTPS, HTTP/2 multiplexing, and unbuffered SSE streaming (`flush_interval -1`); run lint, tests (with a Redis service container), and container image builds/pushes to GHCR in GitHub Actions; deploy the 3-container production Docker Compose stack (`Caddy + Node.js + Redis`) live on a single Hetzner Linux VPS (`2 vCPU, 2 GB RAM + 2 GB swapfile, 40 GB SSD`).
 
 **Rationale:**
 
 - Caddy handles HTTP/2 and Let's Encrypt TLS termination cleanly in minimal configuration while keeping Node.js a plain HTTP server.
-- Running the same Docker Compose topology locally and on the single VPS preserves local/prod parity and lets reviewers test both the live canvas and observability stack.
-- GitHub Actions with a Redis service container verifies real cooldown concurrency/race tests in CI before publishing immutable images to GHCR.
+- Keeping monitoring off the VPS eliminates ~1 GB of container RAM overhead and dead proxy routes, fitting the full production stack (`redis <= 768 MB`, `app <= 512 MB`, `caddy <= 256 MB`) on a 2 GB host while `docker-compose.local.yml` adds `otel-lgtm` locally.
+- GitHub Actions with a Redis service container verifies real cooldown concurrency/race tests in CI before publishing immutable images to GHCR; `deploy.yml` syncs `docker-compose.yml` and `ops/` (excluding `ops/grafana/`).
 
 **Trade-offs & Guardrails:**
 
-- Co-locating `grafana/otel-lgtm` with Node.js and Redis on a 4 GB RAM host reduces headroom under high load; mitigated with Docker memory limits (`otel-lgtm <= 1 GB`, Redis `maxmemory 512mb` with `noeviction`) and short local telemetry retention (24h).
-- Adds ~1–1.5 h of VPS/DNS/ops work within the timebox compared to documentation-only deployment configs.
+- Running on a 2 GB RAM host leaves tighter headroom during Redis `BGSAVE` spikes or deploys; mitigated with container memory caps (`redis` 768 MB / `maxmemory 512mb` `noeviction`, `app` 512 MB, `caddy` 256 MB) and a 2 GB swapfile (`vm.swappiness=10`).
+- External SaaS telemetry (Grafana Cloud Free Tier) is configured via VPS `.env` (`OTEL_EXPORTER_OTLP_ENDPOINT` + `OTEL_EXPORTER_OTLP_HEADERS`) rather than self-hosted on the VPS.
 
 ## Developer Experience, Testing & Load Simulation
 

@@ -14,32 +14,6 @@ services:
     mem_limit: 768m
     restart: unless-stopped
 
-  otel-lgtm:
-    image: grafana/otel-lgtm:0.43.0
-    environment:
-      PROMETHEUS_EXTRA_ARGS: '--storage.tsdb.retention.time=24h'
-      TEMPO_EXTRA_ARGS: '-backend-scheduler.provider.work.compaction.block-retention=24h -backend-worker.compaction.block-retention=24h'
-      GF_SERVER_ROOT_URL: '${GRAFANA_ROOT_URL:-http://localhost:8080/grafana/}'
-      GF_SERVER_SERVE_FROM_SUB_PATH: 'false'
-      GF_AUTH_ANONYMOUS_ENABLED: 'true'
-      GF_AUTH_ANONYMOUS_ORG_ROLE: 'Viewer'
-      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
-      GF_AUTH_BASIC_ENABLED: 'false'
-      GF_USERS_ALLOW_SIGN_UP: 'false'
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: '/otel-lgtm/grafana/dashboards/infinite-canvas.json'
-    volumes:
-      - ./ops/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/infinite-canvas.yaml:ro
-      - ./ops/grafana/infinite-canvas.json:/otel-lgtm/grafana/dashboards/infinite-canvas.json:ro
-      - otel-lgtm-data:/data
-    healthcheck:
-      test: ['CMD', '/otel-lgtm/docker/healthcheck.sh']
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-    mem_limit: 1g
-    restart: unless-stopped
-
   app:
     image: ${APP_IMAGE:-infinite-canvas:local}
     build: .
@@ -55,12 +29,12 @@ services:
       COOKIE_SECRET: '${COOKIE_SECRET:-}'
       REDIS_URL: 'redis://redis:6379'
       OTEL_SERVICE_NAME: '${OTEL_SERVICE_NAME:-infinite-canvas}'
-      OTEL_EXPORTER_OTLP_ENDPOINT: 'http://otel-lgtm:4318'
+      OTEL_EXPORTER_OTLP_ENDPOINT: '${OTEL_EXPORTER_OTLP_ENDPOINT:-}'
+      OTEL_EXPORTER_OTLP_HEADERS: '${OTEL_EXPORTER_OTLP_HEADERS:-}'
+      OTEL_RESOURCE_ATTRIBUTES: '${OTEL_RESOURCE_ATTRIBUTES:-}'
     depends_on:
       redis:
         condition: service_healthy
-      otel-lgtm:
-        condition: service_started
     healthcheck:
       test:
         [
@@ -91,8 +65,6 @@ services:
     depends_on:
       app:
         condition: service_healthy
-      otel-lgtm:
-        condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:2019/config/']
       interval: 15s
@@ -104,6 +76,5 @@ services:
 
 volumes:
   redis-data:
-  otel-lgtm-data:
   caddy-data:
   caddy-config:
