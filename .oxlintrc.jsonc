@@ -41,5 +41,12 @@
       },
     },
   ],
-  "ignorePatterns": ["dist", "packages/*/dist", "coverage", "node_modules"],
+  "ignorePatterns": [
+    "dist",
+    "packages/*/dist",
+    "coverage",
+    "node_modules",
+    "test-results",
+    "playwright-report",
+  ],
 }

@@ -45,8 +45,10 @@
 
 ## Developer Experience, Testing & Load Simulation
 
-**Decision:** Provide `Makefile` targets (`make run`, `make test`, `make lint`, `make simulate`, `make simulate-stress`), two-tier tests using `node:test` (pure unit tests + Redis integration/concurrency tests verifying 20 parallel requests from one player yield 1× `200` and 19× `429`), and a dual-mode bot simulator (`MODE=mixed` default: 70% normal painting + 30% cooldown spammers + SSE viewers; `MODE=stress`: unthrottled RPS load).
+**Decision:** Provide `Makefile` targets (`make run`, `make test`, `make test-unit`, `make test-integration`, `make test-e2e`, `make lint`, `make simulate`, `make simulate-stress`), three-tier tests (mock-free pure `node:test` unit tests + real Express/Redis `node:test` integration tests covering all routes, Lua writes, cooldown rollback, SSE Pub/Sub, and 20-way parallel cooldown concurrency + `@playwright/test` browser E2E tests for core user journeys), and a dual-mode bot simulator (`MODE=mixed` default: 70% normal painting + 30% cooldown spammers + SSE viewers; `MODE=stress`: unthrottled RPS load).
 
 **Trade-offs:**
 
+- Running unit → integration → E2E as separate tiers gives fast feedback locally and fail-fast ordering in CI without mocking Redis or Express internals.
+- `@playwright/test` adds Chromium binary weight and CI runtime (~30–60 s) in exchange for real browser `<canvas>` rendering, pointer/hash navigation, and live two-tab SSE verification with built-in failure traces.
 - Supporting both `mixed` and `stress` modes adds ~15 lines to `scripts/simulate.ts` while letting reviewers verify both realistic dashboard behavior and peak load behavior out of the box.

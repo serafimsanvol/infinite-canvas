@@ -13,6 +13,7 @@
     "packages/*/src/**/*.ts",
     "packages/*/tests/**/*.ts",
     "packages/web/vite.config.ts",
+    "playwright.config.ts",
     "tests/**/*.ts",
     "scripts/**/*.ts"
   ],

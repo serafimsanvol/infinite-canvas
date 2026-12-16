@@ -4,6 +4,7 @@ import type { Logger } from '../logger.ts';
 
 export interface PixelPubSub {
   subscriber: Redis;
+  ready: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -35,18 +36,18 @@ export function startPixelPubSub(
     }
   });
 
-  const subscribe = async (): Promise<void> => {
+  const ready = (async (): Promise<void> => {
     try {
       await subscriber.subscribe(PIXELS_PUBSUB_CHANNEL);
       logger.info({ channel: PIXELS_PUBSUB_CHANNEL }, 'Subscribed to pixel updates channel');
     } catch (err: unknown) {
       logger.error({ err, channel: PIXELS_PUBSUB_CHANNEL }, 'Failed to subscribe to pixel updates');
     }
-  };
-  void subscribe();
+  })();
 
   return {
     subscriber,
+    ready,
     async close(): Promise<void> {
       await subscriber.quit();
     },
