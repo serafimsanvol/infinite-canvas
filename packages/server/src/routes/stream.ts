@@ -2,6 +2,7 @@ import { streamQuerySchema, viewportBoundsSchema } from '@infinite-canvas/shared
 import { Router } from 'express';
 import { getPlayerId, resolvePlayerId } from '../auth/cookie.ts';
 import type { AppConfig } from '../config.ts';
+import { methodNotAllowed } from '../middleware.ts';
 import { tagActiveHttpRoute } from '../otel.ts';
 import type { SseHub } from '../realtime/sse.ts';
 
@@ -11,19 +12,17 @@ export function createStreamRouter(sseHub: SseHub, config: AppConfig): Router {
   router
     .route('/')
     .get((req, res) => {
-      tagActiveHttpRoute('GET', '/api/stream');
+      tagActiveHttpRoute(req);
       const bounds = streamQuerySchema.parse(req.query);
       const playerId = resolvePlayerId(req, res, config);
       sseHub.connect(res, playerId, bounds, config.cooldownMs);
     })
-    .all((_req, res) => {
-      res.set('Allow', 'GET').status(405).json({ error: 'Method not allowed' });
-    });
+    .all(methodNotAllowed('GET'));
 
   router
     .route('/:clientId/viewport')
     .put((req, res) => {
-      tagActiveHttpRoute('PUT', '/api/stream/:clientId/viewport');
+      tagActiveHttpRoute(req);
       const playerId = getPlayerId(req, config);
       if (!playerId) {
         res.status(401).json({ error: 'Unauthorized' });
@@ -39,9 +38,7 @@ export function createStreamRouter(sseHub: SseHub, config: AppConfig): Router {
 
       res.status(204).end();
     })
-    .all((_req, res) => {
-      res.set('Allow', 'PUT').status(405).json({ error: 'Method not allowed' });
-    });
+    .all(methodNotAllowed('PUT'));
 
   return router;
 }

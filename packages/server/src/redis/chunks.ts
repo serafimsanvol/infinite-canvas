@@ -49,22 +49,22 @@ export interface WritePixelResult {
   ver: number;
 }
 
+export function registerWritePixelCommand(redis: Redis): void {
+  redis.defineCommand(WRITE_PIXEL_COMMAND, {
+    numberOfKeys: 2,
+    lua: WRITE_PIXEL_SCRIPT,
+  });
+}
+
 export async function writePixel(
   redis: Redis,
   x: number,
   y: number,
   color: number,
-  placedAtUs: number = nowEpochMicros(),
 ): Promise<WritePixelResult> {
-  if (typeof redis[WRITE_PIXEL_COMMAND] !== 'function') {
-    redis.defineCommand(WRITE_PIXEL_COMMAND, {
-      numberOfKeys: 2,
-      lua: WRITE_PIXEL_SCRIPT,
-    });
-  }
-
   const { cx, cy, bitIndex } = pixelToChunk(x, y);
   const id = chunkId(cx, cy);
+  const placedAtUs = nowEpochMicros();
 
   return withSpan(
     'redis.pixel.write',

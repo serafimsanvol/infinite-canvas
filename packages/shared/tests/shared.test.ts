@@ -11,7 +11,6 @@ import {
   chunksResponseSchema,
   colorSchema,
   decodeBase64Chunk,
-  formatSsePixelMessage,
   getPixelColor,
   int32Schema,
   parseSsePixelMessage,
@@ -152,9 +151,7 @@ describe('coordinate, color, viewport, and wire schemas', () => {
     assert.equal(sseInitEventSchema.safeParse({ clientId: 'abc', cooldownMs: 5000 }).success, true);
 
     const event = { x: -5, y: 12, color: 7, cx: -1, cy: 0, ver: 4 };
-    const line = formatSsePixelMessage(event);
-    assert.equal(line, '-5,12,7,-1,0,4');
-    assert.deepEqual(parseSsePixelMessage(line), event);
+    assert.deepEqual(parseSsePixelMessage('-5,12,7,-1,0,4'), event);
     assert.equal(parseSsePixelMessage('-5,12,16,-1,0,4'), null);
     assert.equal(parseSsePixelMessage('bad'), null);
   });

@@ -1,7 +1,6 @@
 import type {
   ChunkPayload,
   KnownChunkVersions,
-  SseInitEvent,
   SsePixelEvent,
   ViewportBounds,
 } from '@infinite-canvas/shared';
@@ -16,14 +15,9 @@ export function boundsEqual(a: ViewportBounds, b: ViewportBounds): boolean {
   return a.minCx === b.minCx && a.maxCx === b.maxCx && a.minCy === b.minCy && a.maxCy === b.maxCy;
 }
 
-export function shouldApplyPixelEvent(eventVer: number, currentChunkVer: number): boolean {
-  return eventVer > currentChunkVer;
-}
-
 export interface NetworkSyncCallbacks {
   getKnownVersions(bounds: ViewportBounds): KnownChunkVersions;
   onConnectionStateChange(state: ConnectionState): void;
-  onInit?(event: SseInitEvent): void;
   onChunksLoaded(chunks: ChunkPayload[], bounds: ViewportBounds): void;
   onPixel(event: SsePixelEvent): void;
   onSyncError?(message: string): void;
@@ -47,13 +41,13 @@ function getErrorMessage(err: unknown): string {
 export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync {
   let source: EventSource | null = null;
   let clientId: string | null = null;
-  let streamUrlBounds: ViewportBounds | null = null;
-  let currentBounds: ViewportBounds | null = null;
-  let syncedBounds: ViewportBounds | null = null;
-  let syncing = false;
+  let openBounds: ViewportBounds | null = null;
+  let desiredBounds: ViewportBounds | null = null;
+  let subscribedBounds: ViewportBounds | null = null;
+  let loadedBounds: ViewportBounds | null = null;
+  let inFlight: AbortController | null = null;
   let bufferedEvents: SsePixelEvent[] = [];
   let syncEpoch = 0;
-  let abortController: AbortController | null = null;
   let debounceTimer: number | null = null;
   let reopenTimer: number | null = null;
   let closed = false;
@@ -72,11 +66,20 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
     }
   }
 
-  function abortInFlightSync(): void {
-    if (abortController) {
-      abortController.abort();
-      abortController = null;
+  function abortInFlight(): void {
+    if (inFlight) {
+      inFlight.abort();
+      inFlight = null;
     }
+  }
+
+  function isSyncedTo(bounds: ViewportBounds): boolean {
+    return (
+      subscribedBounds !== null &&
+      loadedBounds !== null &&
+      boundsEqual(bounds, subscribedBounds) &&
+      boundsEqual(bounds, loadedBounds)
+    );
   }
 
   function drainBuffer(): void {
@@ -94,18 +97,19 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
     if (closed) {
       return;
     }
+    clearDebounce();
     clearReopen();
-    abortInFlightSync();
+    abortInFlight();
     if (source) {
       source.close();
       source = null;
     }
 
     clientId = null;
-    streamUrlBounds = bounds;
-    currentBounds = bounds;
-    syncedBounds = null;
-    syncing = true;
+    openBounds = bounds;
+    desiredBounds = bounds;
+    subscribedBounds = null;
+    loadedBounds = null;
     bufferedEvents = [];
     callbacks.onConnectionStateChange(state);
 
@@ -115,15 +119,16 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
           return;
         }
         clientId = initEvent.clientId;
+        subscribedBounds = openBounds;
+        loadedBounds = null;
         callbacks.onConnectionStateChange('connected');
-        callbacks.onInit?.(initEvent);
-        void runSync(true);
+        void sync();
       },
       onPixel: (pixelEvent) => {
         if (closed) {
           return;
         }
-        if (syncing) {
+        if (clientId === null || inFlight !== null) {
           bufferedEvents.push(pixelEvent);
           return;
         }
@@ -134,76 +139,73 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
           return;
         }
         clientId = null;
-        syncing = true;
-        abortInFlightSync();
+        subscribedBounds = null;
+        loadedBounds = null;
+        clearDebounce();
+        abortInFlight();
         callbacks.onConnectionStateChange('reconnecting');
 
-        if (source && source.readyState === EventSource.CLOSED && currentBounds) {
-          const target = currentBounds;
+        if (source && source.readyState === EventSource.CLOSED && desiredBounds) {
+          const fallback = desiredBounds;
           clearReopen();
           reopenTimer = window.setTimeout(() => {
             reopenTimer = null;
-            reopenStream(currentBounds ?? target, 'reconnecting');
+            reopenStream(desiredBounds ?? fallback, 'reconnecting');
           }, REOPEN_DELAY_MS);
         }
       },
     });
   }
 
-  async function runSync(isReconnectOrInit: boolean): Promise<void> {
-    if (closed || !currentBounds || !clientId) {
+  async function sync(): Promise<void> {
+    if (closed || !desiredBounds || !clientId) {
       return;
     }
 
-    const targetBounds = currentBounds;
+    const target = desiredBounds;
     const activeClientId = clientId;
-    if (!isReconnectOrInit && syncedBounds && boundsEqual(targetBounds, syncedBounds)) {
+    const epoch = ++syncEpoch;
+    abortInFlight();
+
+    if (isSyncedTo(target)) {
+      drainBuffer();
       return;
     }
 
-    const epoch = ++syncEpoch;
-    abortInFlightSync();
     const controller = new AbortController();
-    abortController = controller;
-    syncing = true;
+    inFlight = controller;
 
     try {
-      const needsViewportPut =
-        !isReconnectOrInit ||
-        streamUrlBounds === null ||
-        !boundsEqual(targetBounds, streamUrlBounds);
-
-      if (needsViewportPut) {
-        await updateStreamViewport(activeClientId, targetBounds, controller.signal);
+      if (!subscribedBounds || !boundsEqual(target, subscribedBounds)) {
+        await updateStreamViewport(activeClientId, target, controller.signal);
         if (closed || epoch !== syncEpoch) {
           return;
         }
+        subscribedBounds = target;
       }
 
-      const known = callbacks.getKnownVersions(targetBounds);
-      const chunks = await fetchChunks(targetBounds, known, controller.signal);
+      const known = callbacks.getKnownVersions(target);
+      const chunks = await fetchChunks(target, known, controller.signal);
       if (closed || epoch !== syncEpoch) {
         return;
       }
 
-      callbacks.onChunksLoaded(chunks, targetBounds);
-      syncedBounds = targetBounds;
-      syncing = false;
-      abortController = null;
+      callbacks.onChunksLoaded(chunks, target);
+      loadedBounds = target;
+      inFlight = null;
       drainBuffer();
     } catch (err: unknown) {
       if (closed || epoch !== syncEpoch || isAbortError(err)) {
         return;
       }
 
+      inFlight = null;
       if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
-        reopenStream(currentBounds ?? targetBounds, 'reconnecting');
+        reopenStream(desiredBounds ?? target, 'reconnecting');
         return;
       }
 
-      syncedBounds = null;
-      syncing = false;
-      abortController = null;
+      loadedBounds = null;
       drainBuffer();
       callbacks.onSyncError?.(getErrorMessage(err));
     }
@@ -215,8 +217,8 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
   }
 
   function scheduleViewportSync(bounds: ViewportBounds): void {
-    currentBounds = bounds;
-    if (syncedBounds && boundsEqual(bounds, syncedBounds) && !syncing) {
+    desiredBounds = bounds;
+    if (inFlight === null && isSyncedTo(bounds)) {
       clearDebounce();
       return;
     }
@@ -224,15 +226,15 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
     clearDebounce();
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null;
-      void runSync(false);
+      void sync();
     }, VIEWPORT_SYNC_DEBOUNCE_MS);
   }
 
   function syncViewportNow(bounds: ViewportBounds): void {
-    currentBounds = bounds;
+    desiredBounds = bounds;
     clearDebounce();
     if (clientId) {
-      void runSync(false);
+      void sync();
     }
   }
 
@@ -240,12 +242,14 @@ export function createNetworkSync(callbacks: NetworkSyncCallbacks): NetworkSync 
     closed = true;
     clearDebounce();
     clearReopen();
-    abortInFlightSync();
+    abortInFlight();
     if (source) {
       source.close();
       source = null;
     }
     clientId = null;
+    subscribedBounds = null;
+    loadedBounds = null;
     bufferedEvents = [];
   }
 

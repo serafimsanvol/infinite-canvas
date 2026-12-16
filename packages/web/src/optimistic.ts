@@ -44,17 +44,19 @@ export function createPendingPixelTracker(): PendingPixelTracker {
     color: number,
     baseVer: number,
   ): PendingPixel {
+    const key = pixelKey(x, y);
+    const existing = pending.get(key);
     const entry: PendingPixel = {
       seq: ++nextSeq,
       x,
       y,
       cx,
       cy,
-      prevColor,
+      prevColor: existing ? existing.prevColor : prevColor,
       color,
-      baseVer,
+      baseVer: existing ? existing.baseVer : baseVer,
     };
-    pending.set(pixelKey(x, y), entry);
+    pending.set(key, entry);
     return entry;
   }
 

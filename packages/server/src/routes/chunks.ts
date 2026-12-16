@@ -1,6 +1,7 @@
 import { chunksQuerySchema } from '@infinite-canvas/shared';
 import { Router } from 'express';
 import type { Redis } from 'ioredis';
+import { methodNotAllowed } from '../middleware.ts';
 import { recordViewportChunksFetched, tagActiveHttpRoute } from '../otel.ts';
 import { readChunks } from '../redis/chunks.ts';
 
@@ -12,16 +13,14 @@ export function createChunksRouter(redis: Redis): Router {
   }
 
   router.query('/', async (req, res) => {
-    tagActiveHttpRoute('QUERY', '/api/chunks');
+    tagActiveHttpRoute(req);
     const { minCx, maxCx, minCy, maxCy, known } = chunksQuerySchema.parse(req.body);
     const chunks = await readChunks(redis, minCx, maxCx, minCy, maxCy, known);
     recordViewportChunksFetched(chunks.length);
     res.json({ chunks });
   });
 
-  router.all('/', (_req, res) => {
-    res.set('Allow', 'QUERY').status(405).json({ error: 'Method not allowed' });
-  });
+  router.all('/', methodNotAllowed('QUERY'));
 
   return router;
 }

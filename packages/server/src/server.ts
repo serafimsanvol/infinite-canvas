@@ -8,7 +8,7 @@ const [
   { createApp },
   { createLogger },
   { createSseHub },
-  { createRedisClient },
+  { closeRedisClient, createRedisClient },
   { startPixelPubSub },
 ] = await Promise.all([
   import('./app.ts'),
@@ -20,9 +20,9 @@ const [
 
 const logger = createLogger(config.logLevel);
 const redis = createRedisClient(config.redisUrl, logger);
-const sseHub = createSseHub(logger);
-const pubsub = startPixelPubSub(config.redisUrl, logger, (message) => {
-  sseHub.broadcast(message);
+const sseHub = createSseHub();
+const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
+  sseHub.broadcast(event);
 });
 
 let isShuttingDown = false;
@@ -41,14 +41,6 @@ const server = app.listen(config.port, config.host, () => {
     'Server listening',
   );
 });
-
-const closeRedisClient = async (): Promise<void> => {
-  if (redis.status === 'ready') {
-    await redis.quit();
-  } else {
-    redis.disconnect();
-  }
-};
 
 const shutdown = (signal: NodeJS.Signals): void => {
   if (isShuttingDown) {
@@ -72,7 +64,7 @@ const shutdown = (signal: NodeJS.Signals): void => {
 
     const finishShutdown = async (): Promise<void> => {
       try {
-        const results = await Promise.allSettled([pubsub.close(), closeRedisClient()]);
+        const results = await Promise.allSettled([pubsub.close(), closeRedisClient(redis)]);
         for (const result of results) {
           if (result.status === 'rejected') {
             logger.error({ err: result.reason }, 'Error closing Redis connection');

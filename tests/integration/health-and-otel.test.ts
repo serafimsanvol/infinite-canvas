@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { createApp } from '../../packages/server/src/app.ts';
 import { parseConfig } from '../../packages/server/src/config.ts';
 import { SSE_RETRY_MAX_MS, SSE_RETRY_MIN_MS } from '../../packages/server/src/constants.ts';
+import { createSseHub } from '../../packages/server/src/realtime/sse.ts';
 import {
   TEST_REDIS_URL,
   createTestHarness,
@@ -182,10 +183,12 @@ describe('Health probes, readiness, OTel export & graceful shutdown (integration
       REDIS_URL: `redis://127.0.0.1:${unusedRedisPort}`,
       COOKIE_SECRET: 'test-secret',
     });
+    const sseHub = createSseHub({ keepaliveMs: 0 });
     const app = createApp({
       config,
       logger,
       redis: brokenRedis,
+      sseHub,
       readyPingTimeoutMs: 150,
     });
 
@@ -211,6 +214,7 @@ describe('Health probes, readiness, OTel export & graceful shutdown (integration
       });
       assert.ok(elapsedMs < 500, `Expected /readyz timeout <500ms, got ${elapsedMs}ms`);
     } finally {
+      sseHub.closeAll();
       brokenRedis.disconnect();
       server.closeIdleConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

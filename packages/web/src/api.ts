@@ -1,4 +1,6 @@
 import {
+  MAX_CHUNKS_PER_REQUEST,
+  MAX_JSON_BODY_BYTES,
   apiErrorResponseSchema,
   chunksResponseSchema,
   parseSsePixelMessage,
@@ -71,16 +73,45 @@ async function requestJson(url: string, init: RequestInit): Promise<unknown> {
   return res.json();
 }
 
+export function buildChunksQueryBody(
+  bounds: ViewportBounds,
+  known?: Readonly<KnownChunkVersions>,
+): string {
+  const entries = known ? Object.entries(known) : [];
+  if (entries.length === 0) {
+    return JSON.stringify(bounds);
+  }
+
+  if (entries.length <= MAX_CHUNKS_PER_REQUEST) {
+    const fullBody = JSON.stringify({ ...bounds, known });
+    if (fullBody.length <= MAX_JSON_BODY_BYTES) {
+      return fullBody;
+    }
+  }
+
+  const capped: KnownChunkVersions = {};
+  let body = JSON.stringify(bounds);
+  for (const [key, ver] of entries.slice(0, MAX_CHUNKS_PER_REQUEST)) {
+    capped[key] = ver;
+    const candidate = JSON.stringify({ ...bounds, known: capped });
+    if (candidate.length > MAX_JSON_BODY_BYTES) {
+      delete capped[key];
+      break;
+    }
+    body = candidate;
+  }
+  return body;
+}
+
 export async function fetchChunks(
   bounds: ViewportBounds,
   known?: Readonly<KnownChunkVersions>,
   signal?: AbortSignal,
 ): Promise<ChunkPayload[]> {
-  const payload = known && Object.keys(known).length > 0 ? { ...bounds, known } : bounds;
   const body = await requestJson('/api/chunks', {
     method: 'QUERY',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: buildChunksQueryBody(bounds, known),
     signal,
   });
   return chunksResponseSchema.parse(body).chunks;

@@ -170,13 +170,30 @@ export function getTracer(): Tracer {
   return trace.getTracer(OTEL_SCOPE_NAME);
 }
 
-export function tagActiveHttpRoute(method: string, route: string): void {
+export interface HttpRouteRequest {
+  readonly method: string;
+  readonly baseUrl: string;
+  readonly route?: unknown;
+}
+
+export function tagActiveHttpRoute(req: HttpRouteRequest): void {
   const span = trace.getActiveSpan();
   if (!span) {
     return;
   }
+  const routePath =
+    typeof req.route === 'object' &&
+    req.route !== null &&
+    'path' in req.route &&
+    typeof req.route.path === 'string'
+      ? req.route.path
+      : '';
+  const route = `${req.baseUrl}${routePath === '/' ? '' : routePath}`;
+  if (!route) {
+    return;
+  }
   span.setAttribute('http.route', route);
-  span.updateName(`${method} ${route}`);
+  span.updateName(`${req.method} ${route}`);
 }
 
 export async function withSpan<T>(

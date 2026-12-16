@@ -20,6 +20,12 @@ function getHttpErrorStatus(err: unknown): number | undefined {
   return typeof err.status === 'number' ? err.status : undefined;
 }
 
+export function methodNotAllowed(allow: string): RequestHandler {
+  return (_req, res) => {
+    res.set('Allow', allow).status(405).json({ error: 'Method not allowed' });
+  };
+}
+
 export function createRequestLogger(logger: Logger): RequestHandler {
   return (req, res, next) => {
     if (isHealthProbeUrl(req.originalUrl)) {

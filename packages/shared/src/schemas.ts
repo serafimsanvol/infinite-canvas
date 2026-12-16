@@ -157,10 +157,6 @@ export const ssePixelEventSchema = z.object({
 
 export type SsePixelEvent = z.output<typeof ssePixelEventSchema>;
 
-export function formatSsePixelMessage(event: SsePixelEvent): string {
-  return `${event.x},${event.y},${event.color},${event.cx},${event.cy},${event.ver}`;
-}
-
 export function parseSsePixelMessage(data: string): SsePixelEvent | null {
   const parts = data.split(',');
   if (parts.length !== 6) {
