@@ -1,0 +1,169 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'GHCR image tag to deploy (e.g. latest or sha-abcdef0)'
+        required: true
+        default: 'latest'
+        type: string
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy to Hetzner VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Validate inputs and configure SSH
+        id: ssh
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "Invalid image_tag: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" >&2
+            exit 1
+          fi
+
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "Required secrets VPS_HOST and VPS_SSH_KEY must be set." >&2
+            exit 1
+          fi
+
+          SSH_USER="${VPS_USER:-deploy}"
+          SSH_PORT="${VPS_PORT:-22}"
+          if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]]; then
+            echo "Invalid VPS_PORT: must be numeric." >&2
+            exit 1
+          fi
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$SSH_PORT" -H "$VPS_HOST" > ~/.ssh/known_hosts
+          fi
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "Failed to populate ~/.ssh/known_hosts for ${VPS_HOST}:${SSH_PORT}." >&2
+            exit 1
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+          IMAGE_REPO="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "user=${SSH_USER}"
+            echo "port=${SSH_PORT}"
+            echo "app_image=${IMAGE_REPO}:${IMAGE_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Sync compose and ops config to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ steps.ssh.outputs.user }}
+          SSH_PORT: ${{ steps.ssh.outputs.port }}
+        run: |
+          set -euo pipefail
+
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts)
+          SSH_CMD="ssh ${SSH_OPTS[*]}"
+
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" "mkdir -p /opt/infinite-canvas/ops"
+          rsync -az -e "$SSH_CMD" docker-compose.yml "${SSH_USER}@${VPS_HOST}:/opt/infinite-canvas/docker-compose.yml"
+          rsync -az --delete -e "$SSH_CMD" ops/ "${SSH_USER}@${VPS_HOST}:/opt/infinite-canvas/ops/"
+
+      - name: Pull image and deploy stack on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ steps.ssh.outputs.user }}
+          SSH_PORT: ${{ steps.ssh.outputs.port }}
+          APP_IMAGE: ${{ steps.ssh.outputs.app_image }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          SSH_OPTS=(-i ~/.ssh/deploy_key -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts)
+
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
+            "docker login ghcr.io -u '${GHCR_USER}' --password-stdin"
+
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" "bash -s -- '${APP_IMAGE}'" <<'EOF'
+          set -euo pipefail
+
+          APP_IMAGE="$1"
+          cd /opt/infinite-canvas
+
+          if [ ! -f .env ]; then
+            echo "Missing /opt/infinite-canvas/.env on VPS." >&2
+            exit 1
+          fi
+
+          CADDY_WAS_RUNNING=0
+          if docker compose ps --status running --services | grep -qx caddy; then
+            CADDY_WAS_RUNNING=1
+          fi
+
+          APP_IMAGE="$APP_IMAGE" docker compose pull
+          APP_IMAGE="$APP_IMAGE" docker compose up -d --no-build --remove-orphans
+
+          if [ "$CADDY_WAS_RUNNING" -eq 1 ]; then
+            docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+          fi
+
+          for _ in $(seq 1 30); do
+            if docker compose exec -T app node -e "fetch('http://127.0.0.1:3000/readyz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then
+              echo "App readiness check passed for ${APP_IMAGE}."
+              docker image prune -f
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "App failed readiness check after 60s." >&2
+          docker compose ps
+          docker compose logs --tail=50 app
+          exit 1
+          EOF
+
+      - name: Verify external HTTPS readiness
+        if: ${{ vars.SITE_URL != '' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 --retry 5 --retry-delay 2 "${SITE_URL%/}/readyz"
+
+      - name: Clean up credentials
+        if: ${{ always() }}
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ steps.ssh.outputs.user }}
+          SSH_PORT: ${{ steps.ssh.outputs.port }}
+        run: |
+          if [ -f ~/.ssh/deploy_key ] && [ -n "$VPS_HOST" ] && [ -n "$SSH_USER" ] && [ -n "$SSH_PORT" ]; then
+            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts \
+              "${SSH_USER}@${VPS_HOST}" "docker logout ghcr.io >/dev/null 2>&1 || true" || true
+          fi
+          rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts
