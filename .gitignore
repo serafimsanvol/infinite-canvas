@@ -8,3 +8,6 @@ coverage/
 Collaborative Infinite Canvas.pdf
 .local/
 dump.rdb
+test-results/
+playwright-report/
+blob-report/

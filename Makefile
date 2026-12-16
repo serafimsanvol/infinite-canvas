@@ -1,4 +1,4 @@
-.PHONY: run down dev-server dev-web build lint format format-check typecheck check test simulate simulate-stress
+.PHONY: run down dev-server dev-web build lint format format-check typecheck check test test-unit test-integration test-e2e simulate simulate-stress
 
 run:
 	docker compose up --build
@@ -32,6 +32,15 @@ check:
 
 test:
 	npm test
+
+test-unit:
+	npm run test:unit
+
+test-integration:
+	npm run test:integration
+
+test-e2e:
+	npm run test:e2e
 
 simulate:
 	MODE=mixed npm run simulate
