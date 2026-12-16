@@ -20,6 +20,7 @@ import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import type { AppConfig } from './config.ts';
 
 export const OTEL_SCOPE_NAME = 'infinite-canvas';
+const DEFAULT_METRIC_EXPORT_INTERVAL_MS = 10_000;
 
 const HEALTH_PROBE_PATHS = new Set(['/healthz', '/readyz']);
 
@@ -74,9 +75,7 @@ export function initTelemetry(
     exporter: new OTLPMetricExporter({
       url: `${baseUrl}/v1/metrics`,
     }),
-    ...(options?.exportIntervalMillis !== undefined
-      ? { exportIntervalMillis: options.exportIntervalMillis }
-      : {}),
+    exportIntervalMillis: options?.exportIntervalMillis ?? DEFAULT_METRIC_EXPORT_INTERVAL_MS,
   });
 
   const sdk = new NodeSDK({
