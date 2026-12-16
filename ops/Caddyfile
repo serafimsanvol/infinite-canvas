@@ -1,10 +1,4 @@
 {$SITE_ADDRESS::80} {
-	redir /grafana /grafana/ permanent
-
-	handle_path /grafana/* {
-		reverse_proxy otel-lgtm:3000
-	}
-
 	handle /api/stream {
 		reverse_proxy app:3000 {
 			flush_interval -1
