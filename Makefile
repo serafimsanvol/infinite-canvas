@@ -1,4 +1,6 @@
-.PHONY: run down dev-server dev-web build lint format format-check typecheck check test test-unit test-integration test-e2e simulate simulate-stress
+STRESS_TARGETS := stress-writes stress-reads stress-sse stress-cooldown stress-combined stress-chunks
+
+.PHONY: run down dev-server dev-web build lint format format-check typecheck check test test-unit test-integration test-e2e simulate simulate-stress $(STRESS_TARGETS)
 
 COMPOSE_LOCAL := docker compose -f docker-compose.yml -f docker-compose.local.yml
 
@@ -51,3 +53,6 @@ simulate:
 
 simulate-stress:
 	TARGET_URL=$(TARGET_URL) MODE=stress npm run simulate
+
+$(STRESS_TARGETS): stress-%:
+	TARGET_URL=$(TARGET_URL) MODE=$* npm run simulate
