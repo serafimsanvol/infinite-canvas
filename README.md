@@ -4,6 +4,47 @@ Real-time collaborative pixel canvas on an unbounded `int32` 2D grid (`128×128`
 
 **Live:** https://canvas.compress.cat/
 
+## Quick Start
+
+### Docker Compose (Recommended)
+
+Starts Redis, the Node.js server, Caddy (`http://localhost:8080`), and local Grafana/OTel (`http://localhost:3001`):
+
+```bash
+make run   # build and start full local stack
+make down  # stop stack
+```
+
+### Local Development (Node.js `>=26.15.0` + Redis)
+
+```bash
+npm ci
+make dev-server  # API server on http://localhost:3000 (requires Redis on localhost:6379)
+make dev-web     # Vite dev server on http://localhost:5173 (proxies /api to :3000)
+```
+
+Production build and start without Docker:
+
+```bash
+npm run build
+npm start
+```
+
+## Load & Stress Testing
+
+Requires `npm ci && npm run build:shared` once on the host. Runs [scripts/simulate.ts](scripts/simulate.ts) against `TARGET_URL` (`http://localhost:8080` via `make`, `http://127.0.0.1:3000` via `npm run simulate`):
+
+```bash
+make simulate         # mixed traffic: 70% normal painters, 30% cooldown spammers, SSE viewers
+make simulate-stress  # unthrottled write stress test + SSE viewers
+```
+
+Override defaults (`DURATION_SEC=15`, `BOTS=20`, `VIEWERS=5`, `RADIUS=128`, `TARGET_URL`, `MODE`):
+
+```bash
+TARGET_URL=http://localhost:8080 DURATION_SEC=30 BOTS=50 VIEWERS=10 make simulate-stress
+```
+
 ## System & Data Flow
 
 ```mermaid
