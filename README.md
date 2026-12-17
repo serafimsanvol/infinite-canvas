@@ -138,7 +138,7 @@ Detailed architecture decisions, trade-offs, and the 50,000-player scaling path 
 
 - **Canvas representation** — `128×128` 4-bit Redis `BITFIELD` chunks (`int32` coordinates), 16-color palette, `minZoom = 4` (150k visible pixel cap), hybrid Redis persistence (`AOF everysec` + `RDB`)
 - **Player identity & cooldowns** — HMAC-SHA256 signed `HttpOnly` cookie `player_id`, 2-step atomic Redis `SET NX PX` + Lua write, `PTTL` clock-skew immunity, failure rollback
-- **Real-time protocol & sync** — SSE over HTTP/2, subscribe-first + per-chunk `cver:{cx:cy}` gap-free sync, `QUERY /api/chunks` + JSON/base64 contract
+- **Real-time protocol & sync** — SSE over HTTP/2 with `50 ms` per-chunk micro-batching, subscribe-first + per-chunk `cver:{cx:cy}` gap-free sync, `QUERY /api/chunks` + JSON/base64 contract
 - **Observability & Ops** — OpenTelemetry traces/metrics (local `otel-lgtm` + prod Grafana Cloud), `/healthz` & `/readyz`, graceful shutdown with SSE `retry` jitter, Caddy + GitHub Actions CI/CD + Hetzner VPS
-- **Scaling path (50k players)** — Failure order on single VPS and staged evolution (horizontal SSE + micro-batching → Redis vertical + read replicas + regional Pub/Sub → Redis Cluster + cold tiering)
+- **Scaling path (50k players)** — Failure order on single VPS and staged evolution (horizontal SSE + sticky routing + backpressure → Redis vertical + read replicas + regional Pub/Sub → Redis Cluster + cold tiering)
 - **Stack, Frontend & DX** — Express 5 monorepo, vanilla `<canvas>` with `OffscreenCanvas` 1,024-chunk LRU cache, optimistic rollback, mock-free 3-tier tests, and load simulator
