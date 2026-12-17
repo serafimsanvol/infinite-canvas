@@ -1,6 +1,11 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { chunkId, type ViewportBounds } from '@infinite-canvas/shared';
-import { SSE_KEEPALIVE_MS, SSE_RETRY_MAX_MS, SSE_RETRY_MIN_MS } from '../constants.ts';
+import {
+  SSE_BATCH_MS,
+  SSE_KEEPALIVE_MS,
+  SSE_RETRY_MAX_MS,
+  SSE_RETRY_MIN_MS,
+} from '../constants.ts';
 import {
   nowEpochMicros,
   recordBroadcastLatencyMs,
@@ -28,6 +33,7 @@ interface SseClient {
 
 export interface SseHubOptions {
   keepaliveMs?: number;
+  batchMs?: number;
 }
 
 export interface SseHub {
@@ -54,9 +60,54 @@ function isWritable(res: SseResponse): boolean {
 
 export function createSseHub(options?: SseHubOptions): SseHub {
   const keepaliveMs = options?.keepaliveMs ?? SSE_KEEPALIVE_MS;
+  const batchMs = options?.batchMs ?? SSE_BATCH_MS;
   const clients = new Map<string, SseClient>();
   const chunkSubscribers = new Map<string, Set<SseClient>>();
+  const pendingByChunk = new Map<string, PixelBroadcast[]>();
   let keepaliveTimer: NodeJS.Timeout | null = null;
+  let flushTimer: NodeJS.Timeout | null = null;
+
+  const deliverChunkEvents = (chunkKey: string, events: readonly PixelBroadcast[]): void => {
+    const subscribers = chunkSubscribers.get(chunkKey);
+    if (!subscribers || subscribers.size === 0 || events.length === 0) {
+      return;
+    }
+
+    let payload = '';
+    for (const event of events) {
+      payload += `data: ${event.sseData}\n\n`;
+    }
+
+    let delivered = 0;
+    for (const client of subscribers) {
+      if (isWritable(client.res)) {
+        client.res.write(payload);
+        delivered++;
+      }
+    }
+
+    if (delivered > 0) {
+      const nowUs = nowEpochMicros();
+      for (const event of events) {
+        if (event.placedAtUs !== null) {
+          recordBroadcastLatencyMs(Math.max(0, (nowUs - event.placedAtUs) / 1_000));
+        }
+      }
+    }
+  };
+
+  const flushPending = (): void => {
+    flushTimer = null;
+    if (pendingByChunk.size === 0) {
+      return;
+    }
+
+    const batch = [...pendingByChunk.entries()];
+    pendingByChunk.clear();
+    for (const [chunkKey, events] of batch) {
+      deliverChunkEvents(chunkKey, events);
+    }
+  };
 
   const stopKeepaliveIfIdle = (): void => {
     if (clients.size === 0 && keepaliveTimer !== null) {
@@ -176,18 +227,21 @@ export function createSseHub(options?: SseHubOptions): SseHub {
         return;
       }
 
-      const frame = `data: ${event.sseData}\n\n`;
-      let delivered = 0;
-      for (const client of subscribers) {
-        if (isWritable(client.res)) {
-          client.res.write(frame);
-          delivered++;
-        }
+      if (batchMs <= 0) {
+        deliverChunkEvents(event.chunkId, [event]);
+        return;
       }
 
-      if (delivered > 0 && event.placedAtUs !== null) {
-        const latencyMs = Math.max(0, (nowEpochMicros() - event.placedAtUs) / 1_000);
-        recordBroadcastLatencyMs(latencyMs);
+      let queue = pendingByChunk.get(event.chunkId);
+      if (!queue) {
+        queue = [];
+        pendingByChunk.set(event.chunkId, queue);
+      }
+      queue.push(event);
+
+      if (flushTimer === null) {
+        flushTimer = setTimeout(flushPending, batchMs);
+        flushTimer.unref();
       }
     },
 
@@ -196,6 +250,11 @@ export function createSseHub(options?: SseHubOptions): SseHub {
         clearInterval(keepaliveTimer);
         keepaliveTimer = null;
       }
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      pendingByChunk.clear();
 
       const activeClients = [...clients.values()];
       clients.clear();
