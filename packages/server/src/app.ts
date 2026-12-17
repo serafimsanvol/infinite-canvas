@@ -4,7 +4,11 @@ import type { Redis } from 'ioredis';
 import type { AppConfig } from './config.ts';
 import { MAX_JSON_BODY_BYTES } from '@infinite-canvas/shared';
 import type { Logger } from './logger.ts';
-import { createErrorHandler, createRequestLogger } from './middleware.ts';
+import {
+  createActiveRequestsMiddleware,
+  createErrorHandler,
+  createRequestLogger,
+} from './middleware.ts';
 import type { SseHub } from './realtime/sse.ts';
 import { createHealthRouter } from './routes/health.ts';
 import { createApiRouter } from './routes/index.ts';
@@ -25,6 +29,7 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
 
+  app.use(createActiveRequestsMiddleware());
   app.use(createRequestLogger(deps.logger));
   app.use(
     createHealthRouter({

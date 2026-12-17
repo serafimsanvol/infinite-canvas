@@ -68,7 +68,6 @@ export async function writePixel(
 
   return withRedisSpan(
     'pixel.write',
-    'redis.pixel.write',
     { 'canvas.chunk_id': id, 'canvas.color': color },
     async (span) => {
       const rawVer = await redis[WRITE_PIXEL_COMMAND](
@@ -115,7 +114,6 @@ export async function readChunks(
 
   const verValues = await withRedisSpan(
     'chunks.mget_versions',
-    'redis.chunks.mget_versions',
     { 'canvas.chunks_requested': coords.length },
     () => redis.mget(...verKeys),
   );
@@ -152,7 +150,6 @@ export async function readChunks(
 
   const buffers = await withRedisSpan(
     'chunks.mget_data',
-    'redis.chunks.mget_data',
     { 'canvas.chunks_to_fetch': existing.length },
     () => redis.mgetBuffer(...existingChunkKeys),
   );

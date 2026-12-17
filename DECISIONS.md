@@ -153,7 +153,7 @@ Engineering decisions, trade-offs, and scaling path for **Collaborative Infinite
     - `nodejs_eventloop_delay` (ObservableGauge, s; `stat=p50|p95|p99|max`) and `nodejs_eventloop_utilization_ratio` (ObservableGauge).
     - `process_memory_usage` (ObservableGauge, bytes; `type=rss|heap_used|heap_total|external|array_buffers|heap_limit`) and `process_cpu_time` (ObservableCounter, s; `mode=user|system`).
     - `nodejs_gc_duration` (Histogram, s; `kind=minor|major|incremental|weakcb`) and `nodejs_active_resources` (ObservableGauge).
-  - **Redis client & server health** (app-emitted OTLP, zero sidecar exporters):
+  - **Redis client & server health** (app-emitted OTLP via [redis/metrics.ts](packages/server/src/redis/metrics.ts), zero sidecar exporters):
     - `redis_operation_duration` (Histogram, s) and `redis_operation_errors_total` (Counter) labeled by `operation` (`pixel.write`, `chunks.mget_versions`, `chunks.mget_data`, `cooldown.claim`, `cooldown.release`).
     - `redis_connection_ready` (`client=primary|pubsub`) plus periodic `INFO` gauges (`redis_memory_used`, `redis_memory_max`, `redis_connected_clients`, `redis_keys`) to monitor headroom against the `512mb` `noeviction` cap.
 

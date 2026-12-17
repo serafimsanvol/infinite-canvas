@@ -1,26 +1,7 @@
 {
-  "annotations": {
-    "list": [
-      {
-        "builtIn": 1,
-        "datasource": {
-          "type": "grafana",
-          "uid": "-- Grafana --"
-        },
-        "enable": true,
-        "hide": true,
-        "iconColor": "rgba(0, 211, 255, 1)",
-        "name": "Annotations & Alerts",
-        "type": "dashboard"
-      }
-    ]
-  },
   "description": "Collaborative Infinite Canvas metrics, HTTP RED, Node.js runtime health, Redis metrics, and OpenTelemetry traces",
   "editable": false,
-  "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
-  "id": null,
-  "links": [],
   "panels": [
     {
       "datasource": {
@@ -32,7 +13,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "0",
           "thresholds": {
             "mode": "absolute",
@@ -44,8 +24,7 @@
             ]
           },
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -57,21 +36,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(canvas_active_sse_clients)",
           "refId": "A"
         }
@@ -89,7 +59,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "0",
           "thresholds": {
             "mode": "absolute",
@@ -101,8 +70,7 @@
             ]
           },
           "unit": "ops"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -114,21 +82,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(canvas_pixels_placed_total[1m]))",
           "refId": "A"
         }
@@ -146,7 +105,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "0%",
           "thresholds": {
             "mode": "absolute",
@@ -166,8 +124,7 @@
             ]
           },
           "unit": "percentunit"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -179,21 +136,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "(sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_request_duration_seconds_count[5m])), 1e-9)",
           "refId": "A"
         }
@@ -211,7 +159,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "0 s",
           "thresholds": {
             "mode": "absolute",
@@ -231,8 +178,7 @@
             ]
           },
           "unit": "s"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -244,21 +190,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(nodejs_eventloop_delay_seconds{stat=\"p99\"})",
           "refId": "A"
         }
@@ -276,7 +213,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "0 B",
           "thresholds": {
             "mode": "absolute",
@@ -296,8 +232,7 @@
             ]
           },
           "unit": "bytes"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -309,21 +244,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(process_memory_usage_bytes{type=\"rss\"})",
           "refId": "A"
         }
@@ -341,7 +267,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [],
           "noValue": "N/A",
           "thresholds": {
             "mode": "absolute",
@@ -361,8 +286,7 @@
             ]
           },
           "unit": "percentunit"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 4,
@@ -374,21 +298,12 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
+          "calcs": ["lastNotNull"]
+        }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(redis_memory_used_bytes) / (max(redis_memory_max_bytes) > 0)",
           "refId": "A"
         }
@@ -405,7 +320,6 @@
         "y": 4
       },
       "id": 100,
-      "panels": [],
       "title": "Canvas Activity",
       "type": "row"
     },
@@ -416,20 +330,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "ops"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -450,19 +358,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(canvas_pixels_placed_total[1m]))",
           "legendFormat": "Pixels placed / s",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(canvas_cooldown_rejections_total[1m]))",
           "legendFormat": "Cooldown rejections (429) / s",
           "refId": "B"
@@ -478,20 +378,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 20,
             "lineInterpolation": "stepAfter",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -505,17 +399,10 @@
           "calcs": ["mean", "max", "lastNotNull"],
           "displayMode": "table",
           "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
         }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(canvas_active_sse_clients)",
           "legendFormat": "Active SSE clients",
           "refId": "A"
@@ -531,20 +418,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "ms"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -565,28 +446,16 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.50, sum by (le) (rate(canvas_broadcast_latency_ms_milliseconds_bucket[1m])))",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.95, sum by (le) (rate(canvas_broadcast_latency_ms_milliseconds_bucket[1m])))",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(canvas_broadcast_latency_ms_milliseconds_bucket[1m])))",
           "legendFormat": "p99",
           "refId": "C"
@@ -602,20 +471,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -636,28 +499,16 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.50, sum by (le) (rate(canvas_viewport_chunks_fetched_bucket[1m])))",
           "legendFormat": "p50 chunks",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.95, sum by (le) (rate(canvas_viewport_chunks_fetched_bucket[1m])))",
           "legendFormat": "p95 chunks",
           "refId": "B"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(canvas_viewport_chunks_fetched_sum[1m])) / clamp_min(sum(rate(canvas_viewport_chunks_fetched_count[1m])), 1e-9)",
           "legendFormat": "avg chunks",
           "refId": "C"
@@ -675,7 +526,6 @@
         "y": 21
       },
       "id": 200,
-      "panels": [],
       "title": "HTTP RED",
       "type": "row"
     },
@@ -686,20 +536,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "reqps"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -720,10 +564,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (http_request_method, http_route, http_response_status_code) (rate(http_server_request_duration_seconds_count[1m]))",
           "legendFormat": "{{http_request_method}} {{http_route}} ({{http_response_status_code}})",
           "refId": "A"
@@ -739,20 +579,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "reqps"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -773,19 +607,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[1m]))",
           "legendFormat": "5xx ({{http_response_status_code}})",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"4..\"}[1m]))",
           "legendFormat": "4xx ({{http_response_status_code}})",
           "refId": "B"
@@ -801,20 +627,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "s"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -835,28 +655,16 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.50, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
           "legendFormat": "p50 {{http_request_method}} {{http_route}}",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.95, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
           "legendFormat": "p95 {{http_request_method}} {{http_route}}",
           "refId": "B"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.99, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
           "legendFormat": "p99 {{http_request_method}} {{http_route}}",
           "refId": "C"
@@ -872,20 +680,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "stepAfter",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -899,17 +701,10 @@
           "calcs": ["mean", "max", "lastNotNull"],
           "displayMode": "table",
           "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
         }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(http_server_active_requests)",
           "legendFormat": "In-flight HTTP requests",
           "refId": "A"
@@ -927,7 +722,6 @@
         "y": 38
       },
       "id": 300,
-      "panels": [],
       "title": "Node.js Runtime",
       "type": "row"
     },
@@ -938,20 +732,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "s"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -972,10 +760,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max by (stat) (nodejs_eventloop_delay_seconds)",
           "legendFormat": "{{stat}}",
           "refId": "A"
@@ -991,20 +775,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "percentunit"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1025,28 +803,16 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(nodejs_eventloop_utilization_ratio)",
           "legendFormat": "Event loop utilization",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(process_cpu_time_seconds_total{mode=\"user\"}[1m]))",
           "legendFormat": "Process CPU (user)",
           "refId": "B"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum(rate(process_cpu_time_seconds_total{mode=\"system\"}[1m]))",
           "legendFormat": "Process CPU (system)",
           "refId": "C"
@@ -1062,20 +828,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "bytes"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1096,10 +856,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max by (type) (process_memory_usage_bytes{type!=\"heap_limit\"})",
           "legendFormat": "{{type}}",
           "refId": "A"
@@ -1115,20 +871,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "s"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1149,10 +899,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(nodejs_gc_duration_seconds_bucket[1m])))",
           "legendFormat": "p95 {{kind}}",
           "refId": "A"
@@ -1168,20 +914,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "ops"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1202,10 +942,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (kind) (rate(nodejs_gc_duration_seconds_count[1m]))",
           "legendFormat": "{{kind}} / s",
           "refId": "A"
@@ -1221,20 +957,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "stepAfter",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1248,17 +978,10 @@
           "calcs": ["mean", "max", "lastNotNull"],
           "displayMode": "table",
           "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
         }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(nodejs_active_resources)",
           "legendFormat": "Active resources",
           "refId": "A"
@@ -1276,7 +999,6 @@
         "y": 63
       },
       "id": 400,
-      "panels": [],
       "title": "Redis",
       "type": "row"
     },
@@ -1287,20 +1009,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "s"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1321,19 +1037,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(redis_operation_duration_seconds_bucket[1m])))",
           "legendFormat": "p95 {{operation}}",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "histogram_quantile(0.99, sum by (le, operation) (rate(redis_operation_duration_seconds_bucket[1m])))",
           "legendFormat": "p99 {{operation}}",
           "refId": "B"
@@ -1349,20 +1057,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "ops"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1383,19 +1085,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (operation) (rate(redis_operation_duration_seconds_count[1m]))",
           "legendFormat": "{{operation}} / s",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "sum by (operation) (rate(redis_operation_errors_total[1m]))",
           "legendFormat": "errors {{operation}} / s",
           "refId": "B"
@@ -1411,20 +1105,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "bytes"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1445,19 +1133,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(redis_memory_used_bytes)",
           "legendFormat": "Used memory",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(redis_memory_max_bytes)",
           "legendFormat": "Maxmemory limit",
           "refId": "B"
@@ -1473,20 +1153,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "stepAfter",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1507,19 +1181,11 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(redis_connected_clients)",
           "legendFormat": "Connected clients",
           "refId": "A"
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "min by (client) (redis_connection_ready)",
           "legendFormat": "Ready ({{client}})",
           "refId": "B"
@@ -1535,20 +1201,14 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
           "custom": {
-            "drawStyle": "line",
             "fillOpacity": 15,
             "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never"
+            "lineWidth": 2
           },
           "min": 0,
           "unit": "short"
-        },
-        "overrides": []
+        }
       },
       "gridPos": {
         "h": 8,
@@ -1562,17 +1222,10 @@
           "calcs": ["mean", "max", "lastNotNull"],
           "displayMode": "table",
           "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
         }
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
           "expr": "max(redis_keys)",
           "legendFormat": "Total keys",
           "refId": "A"
@@ -1590,7 +1243,6 @@
         "y": 80
       },
       "id": 500,
-      "panels": [],
       "title": "Traces",
       "type": "row"
     },
@@ -1598,10 +1250,6 @@
       "datasource": {
         "type": "tempo",
         "uid": "tempo"
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
       },
       "gridPos": {
         "h": 10,
@@ -1615,10 +1263,6 @@
       },
       "targets": [
         {
-          "datasource": {
-            "type": "tempo",
-            "uid": "tempo"
-          },
           "limit": 20,
           "query": "{ resource.service.name = \"infinite-canvas\" }",
           "queryType": "traceqlSearch",
@@ -1633,15 +1277,10 @@
   "refresh": "5s",
   "schemaVersion": 39,
   "tags": ["infinite-canvas", "opentelemetry"],
-  "templating": {
-    "list": []
-  },
   "time": {
     "from": "now-15m",
     "to": "now"
   },
-  "timepicker": {},
-  "timezone": "",
   "title": "Infinite Canvas Overview",
   "uid": "infinite-canvas",
   "version": 2

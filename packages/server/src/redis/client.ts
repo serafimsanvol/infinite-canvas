@@ -46,3 +46,30 @@ export async function closeRedisClient(client: Redis): Promise<void> {
     client.disconnect();
   }
 }
+
+export async function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<T> {
+  const safePromise = promise.then(
+    (value) => value,
+    () => fallback,
+  );
+
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      safePromise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(fallback);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}

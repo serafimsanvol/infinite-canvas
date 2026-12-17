@@ -7,6 +7,7 @@ import {
   isSseStreamRequest,
   recordHttpRequestFinished,
   recordHttpRequestStarted,
+  tagActiveHttpRoute,
 } from './otel.ts';
 
 function formatZodError(err: ZodError): string {
@@ -26,8 +27,32 @@ function getHttpErrorStatus(err: unknown): number | undefined {
 }
 
 export function methodNotAllowed(allow: string): RequestHandler {
-  return (_req, res) => {
+  return (req, res) => {
+    tagActiveHttpRoute(req);
     res.set('Allow', allow).status(405).json({ error: 'Method not allowed' });
+  };
+}
+
+export function createActiveRequestsMiddleware(): RequestHandler {
+  return (req, res, next) => {
+    if (isHealthProbeUrl(req.originalUrl) || isSseStreamRequest(req.method, req.originalUrl)) {
+      next();
+      return;
+    }
+
+    let finished = false;
+    const onDone = (): void => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      recordHttpRequestFinished();
+    };
+
+    recordHttpRequestStarted();
+    res.once('finish', onDone);
+    res.once('close', onDone);
+    next();
   };
 }
 
@@ -38,22 +63,8 @@ export function createRequestLogger(logger: Logger): RequestHandler {
       return;
     }
 
-    const trackActive = !isSseStreamRequest(req.method, req.originalUrl);
-    let activeDone = false;
-    const markActiveDone = (): void => {
-      if (!trackActive || activeDone) {
-        return;
-      }
-      activeDone = true;
-      recordHttpRequestFinished();
-    };
-    if (trackActive) {
-      recordHttpRequestStarted();
-    }
-
     const startNs = process.hrtime.bigint();
     res.on('finish', () => {
-      markActiveDone();
       const durationMs = Number(process.hrtime.bigint() - startNs) / 1e6;
       logger.info(
         {
@@ -65,7 +76,6 @@ export function createRequestLogger(logger: Logger): RequestHandler {
         'HTTP request',
       );
     });
-    res.on('close', markActiveDone);
     next();
   };
 }

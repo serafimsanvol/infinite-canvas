@@ -25,11 +25,14 @@ import {
   recordSseClientDisconnected,
   recordViewportChunksFetched,
 } from '../src/otel.ts';
-import { gcKindToLabel, parseRedisInfo, startRuntimeMetrics } from '../src/runtime-metrics.ts';
+import { raceWithTimeout } from '../src/redis/client.ts';
+import { parseRedisInfo } from '../src/redis/metrics.ts';
+import { gcKindToLabel, startRuntimeMetrics } from '../src/runtime-metrics.ts';
 
 describe('otel helpers', () => {
   it('identifies health and readiness probe URLs', () => {
     assert.equal(isHealthProbeUrl('/healthz'), true);
+    assert.equal(isHealthProbeUrl('/healthz/'), true);
     assert.equal(isHealthProbeUrl('/readyz'), true);
     assert.equal(isHealthProbeUrl('/healthz?verbose=1'), true);
     assert.equal(isHealthProbeUrl('/readyz?check=redis'), true);
@@ -42,13 +45,29 @@ describe('otel helpers', () => {
 
   it('identifies SSE stream requests without matching viewport updates', () => {
     assert.equal(isSseStreamRequest('GET', '/api/stream'), true);
+    assert.equal(isSseStreamRequest('GET', '/api/stream/'), true);
     assert.equal(isSseStreamRequest('GET', '/api/stream?minCx=0&maxCx=1'), true);
+    assert.equal(isSseStreamRequest('GET', '/api/stream/?minCx=0&maxCx=1'), true);
     assert.equal(isSseStreamRequest('get', '/api/stream'), true);
 
     assert.equal(isSseStreamRequest('PUT', '/api/stream/abc/viewport'), false);
     assert.equal(isSseStreamRequest('POST', '/api/stream'), false);
     assert.equal(isSseStreamRequest('GET', '/api/pixels'), false);
     assert.equal(isSseStreamRequest(undefined, '/api/stream'), false);
+  });
+
+  it('returns fallback on raceWithTimeout and absorbs late rejections safely', async () => {
+    assert.equal(await raceWithTimeout(Promise.resolve('PONG'), 50, null), 'PONG');
+    assert.equal(await raceWithTimeout(Promise.reject(new Error('boom')), 50, null), null);
+
+    let rejectLate: ((err: Error) => void) | undefined;
+    const lateReject = new Promise<string>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const timedOut = await raceWithTimeout(lateReject, 10, null);
+    assert.equal(timedOut, null);
+    rejectLate?.(new Error('late rejection after timeout'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
   it('parses Redis INFO output for memory, clients, and multi-db keyspace', () => {

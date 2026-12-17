@@ -1,7 +1,6 @@
 import {
   SpanStatusCode,
   context,
-  createContextKey,
   metrics,
   trace,
   type Attributes,
@@ -12,6 +11,7 @@ import {
   type Tracer,
   type UpDownCounter,
 } from '@opentelemetry/api';
+import { RPCType, getRPCMetadata } from '@opentelemetry/core';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
@@ -20,11 +20,15 @@ import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import type { AppConfig } from './config.ts';
+import {
+  startRedisMetrics,
+  type RedisMetricsClients,
+  type RedisMetricsHandle,
+} from './redis/metrics.ts';
 import { DURATION_SECONDS_BUCKETS, startRuntimeMetrics } from './runtime-metrics.ts';
 
 export const OTEL_SCOPE_NAME = 'infinite-canvas';
 const DEFAULT_METRIC_EXPORT_INTERVAL_MS = 10_000;
-const RPC_METADATA_KEY = createContextKey('OpenTelemetry SDK Context Key RPC_METADATA');
 
 const HEALTH_PROBE_PATHS = new Set(['/healthz', '/readyz']);
 
@@ -33,7 +37,8 @@ function extractPathname(url: string | undefined): string {
     return '';
   }
   const queryIdx = url.indexOf('?');
-  return queryIdx === -1 ? url : url.slice(0, queryIdx);
+  const pathname = queryIdx === -1 ? url : url.slice(0, queryIdx);
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
 }
 
 export function isHealthProbeUrl(url: string | undefined): boolean {
@@ -50,6 +55,7 @@ export function nowEpochMicros(): number {
 
 export interface TelemetryHandle {
   readonly enabled: boolean;
+  attachRedis(clients: RedisMetricsClients): void;
   shutdown(): Promise<void>;
 }
 
@@ -65,6 +71,9 @@ export function initTelemetry(
   if (!endpoint) {
     return {
       enabled: false,
+      attachRedis(): void {
+        // No-op when OTLP export is disabled.
+      },
       async shutdown(): Promise<void> {
         // No-op when OTLP export is disabled.
       },
@@ -102,14 +111,21 @@ export function initTelemetry(
 
   sdk.start();
   const runtimeMetrics = startRuntimeMetrics(OTEL_SCOPE_NAME);
+  let redisMetrics: RedisMetricsHandle | null = null;
 
   return {
     enabled: true,
+    attachRedis(clients: RedisMetricsClients): void {
+      redisMetrics?.stop();
+      redisMetrics = startRedisMetrics(OTEL_SCOPE_NAME, clients);
+    },
     async shutdown(): Promise<void> {
       try {
         await sdk.shutdown();
       } finally {
         runtimeMetrics.stop();
+        redisMetrics?.stop();
+        redisMetrics = null;
       }
     },
   };
@@ -122,7 +138,15 @@ export type RedisOperationName =
   | 'cooldown.claim'
   | 'cooldown.release';
 
-interface CanvasMetrics {
+const REDIS_SPAN_NAMES: Readonly<Record<RedisOperationName, string>> = {
+  'pixel.write': 'redis.pixel.write',
+  'chunks.mget_versions': 'redis.chunks.mget_versions',
+  'chunks.mget_data': 'redis.chunks.mget_data',
+  'cooldown.claim': 'cooldown.claim',
+  'cooldown.release': 'cooldown.release',
+};
+
+interface ServerMetrics {
   pixelsPlaced: Counter;
   cooldownRejections: Counter;
   activeSseClients: UpDownCounter;
@@ -134,9 +158,9 @@ interface CanvasMetrics {
 }
 
 let cachedMeterProvider: MeterProvider | null = null;
-let cachedMetrics: CanvasMetrics | null = null;
+let cachedMetrics: ServerMetrics | null = null;
 
-function getCanvasMetrics(): CanvasMetrics {
+function getServerMetrics(): ServerMetrics {
   const provider = metrics.getMeterProvider();
   if (cachedMetrics && cachedMeterProvider === provider) {
     return cachedMetrics;
@@ -178,37 +202,37 @@ function getCanvasMetrics(): CanvasMetrics {
 }
 
 export function recordPixelPlaced(): void {
-  getCanvasMetrics().pixelsPlaced.add(1);
+  getServerMetrics().pixelsPlaced.add(1);
 }
 
 export function recordCooldownRejection(): void {
-  getCanvasMetrics().cooldownRejections.add(1);
+  getServerMetrics().cooldownRejections.add(1);
 }
 
 export function recordSseClientConnected(): void {
-  getCanvasMetrics().activeSseClients.add(1);
+  getServerMetrics().activeSseClients.add(1);
 }
 
 export function recordSseClientDisconnected(count = 1): void {
   if (count > 0) {
-    getCanvasMetrics().activeSseClients.add(-count);
+    getServerMetrics().activeSseClients.add(-count);
   }
 }
 
 export function recordBroadcastLatencyMs(latencyMs: number): void {
-  getCanvasMetrics().broadcastLatencyMs.record(Math.max(0, latencyMs));
+  getServerMetrics().broadcastLatencyMs.record(Math.max(0, latencyMs));
 }
 
 export function recordViewportChunksFetched(count: number): void {
-  getCanvasMetrics().viewportChunksFetched.record(count);
+  getServerMetrics().viewportChunksFetched.record(count);
 }
 
 export function recordHttpRequestStarted(): void {
-  getCanvasMetrics().activeHttpRequests.add(1);
+  getServerMetrics().activeHttpRequests.add(1);
 }
 
 export function recordHttpRequestFinished(): void {
-  getCanvasMetrics().activeHttpRequests.add(-1);
+  getServerMetrics().activeHttpRequests.add(-1);
 }
 
 export function recordRedisOperation(
@@ -216,7 +240,7 @@ export function recordRedisOperation(
   durationSeconds: number,
   failed: boolean,
 ): void {
-  const m = getCanvasMetrics();
+  const m = getServerMetrics();
   m.redisOperationDuration.record(Math.max(0, durationSeconds), { operation });
   if (failed) {
     m.redisOperationErrors.add(1, { operation });
@@ -246,14 +270,9 @@ export function tagActiveHttpRoute(req: HttpRouteRequest): void {
     return;
   }
 
-  const rpcMetadata = context.active().getValue(RPC_METADATA_KEY);
-  if (
-    typeof rpcMetadata === 'object' &&
-    rpcMetadata !== null &&
-    'type' in rpcMetadata &&
-    rpcMetadata.type === 'http'
-  ) {
-    Reflect.set(rpcMetadata, 'route', route);
+  const rpcMetadata = getRPCMetadata(context.active());
+  if (rpcMetadata?.type === RPCType.HTTP) {
+    rpcMetadata.route = route;
   }
 
   const span = trace.getActiveSpan();
@@ -263,7 +282,7 @@ export function tagActiveHttpRoute(req: HttpRouteRequest): void {
   }
 }
 
-export async function withSpan<T>(
+async function withSpan<T>(
   name: string,
   attributes: Attributes,
   fn: (span: Span) => Promise<T>,
@@ -287,14 +306,13 @@ export async function withSpan<T>(
 
 export async function withRedisSpan<T>(
   operation: RedisOperationName,
-  spanName: string,
   attributes: Attributes,
   fn: (span: Span) => Promise<T>,
 ): Promise<T> {
   const startMs = performance.now();
   let failed = false;
   try {
-    return await withSpan(spanName, attributes, fn);
+    return await withSpan(REDIS_SPAN_NAMES[operation], attributes, fn);
   } catch (err: unknown) {
     failed = true;
     throw err;

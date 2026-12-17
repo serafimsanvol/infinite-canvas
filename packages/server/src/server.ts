@@ -1,6 +1,5 @@
 import { loadConfig } from './config.ts';
-import { OTEL_SCOPE_NAME, initTelemetry } from './otel.ts';
-import { startRedisMetrics } from './runtime-metrics.ts';
+import { initTelemetry } from './otel.ts';
 
 const config = loadConfig();
 const telemetry = initTelemetry(config);
@@ -25,9 +24,7 @@ const sseHub = createSseHub();
 const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
   sseHub.broadcast(event);
 });
-const redisMetrics = telemetry.enabled
-  ? startRedisMetrics(OTEL_SCOPE_NAME, { primary: redis, pubsub: pubsub.subscriber })
-  : null;
+telemetry.attachRedis({ primary: redis, pubsub: pubsub.subscriber });
 
 let isShuttingDown = false;
 
@@ -79,8 +76,6 @@ const shutdown = (signal: NodeJS.Signals): void => {
           await telemetry.shutdown();
         } catch (err: unknown) {
           logger.error({ err }, 'Error flushing OpenTelemetry SDK');
-        } finally {
-          redisMetrics?.stop();
         }
       } finally {
         clearTimeout(forceTimer);
