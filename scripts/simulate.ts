@@ -1,11 +1,18 @@
 import { randomInt } from 'node:crypto';
 import {
+  CHUNK_COORD_MAX,
+  CHUNK_COORD_MIN,
   CHUNK_SIZE,
+  MAX_CHUNKS_PER_REQUEST,
   PALETTE_SIZE,
   apiErrorResponseSchema,
   chunkId,
+  chunksResponseSchema,
   pixelWriteResponseSchema,
   sseInitEventSchema,
+  type ChunksQueryRequest,
+  type KnownChunkVersions,
+  type PixelWriteRequest,
   type ViewportBounds,
 } from '@infinite-canvas/shared';
 
@@ -19,6 +26,10 @@ type SimulatorMode =
   | 'combined'
   | 'chunks';
 
+type BotRole = 'normal' | 'spammer' | 'unthrottled';
+type BotPolicy = 'mixed' | 'shared-cookie' | 'anonymous';
+type CoordsStrategy = 'radius' | 'hotspot' | 'unique-chunk';
+
 interface ModeDefaults {
   readonly durationSec: number;
   readonly bots: number;
@@ -28,32 +39,96 @@ interface ModeDefaults {
   readonly cookies: number;
 }
 
-const MODE_DEFAULTS: Record<SimulatorMode, ModeDefaults> = {
-  mixed: { durationSec: 15, bots: 20, readers: 0, viewers: 5, radius: 128, cookies: 4 },
-  writes: { durationSec: 60, bots: 128, readers: 0, viewers: 0, radius: 128, cookies: 4 },
-  reads: { durationSec: 60, bots: 0, readers: 128, viewers: 0, radius: 128, cookies: 4 },
-  sse: { durationSec: 60, bots: 20, readers: 0, viewers: 1_500, radius: 128, cookies: 4 },
-  cooldown: { durationSec: 60, bots: 128, readers: 0, viewers: 0, radius: 128, cookies: 4 },
-  combined: { durationSec: 60, bots: 64, readers: 32, viewers: 500, radius: 128, cookies: 4 },
-  stress: { durationSec: 60, bots: 64, readers: 32, viewers: 500, radius: 128, cookies: 4 },
-  chunks: { durationSec: 60, bots: 128, readers: 0, viewers: 0, radius: 128, cookies: 4 },
-};
+interface ViewerOptions {
+  readonly initialBounds: ViewportBounds;
+  readonly panAndQuery: boolean;
+  readonly startupStaggerMs: number;
+}
 
-const VALID_MODES = Object.keys(MODE_DEFAULTS);
-const READ_GRID_SIZE = 8;
-const READ_VIEWPORT_SIDE = 6; // 6x6 = 36 chunks (MAX_CHUNKS_PER_REQUEST)
-const MAX_LATENCY_SAMPLES = 200_000;
+interface ModeProfile {
+  readonly defaults: ModeDefaults;
+  readonly botPolicy: BotPolicy;
+  readonly coords: CoordsStrategy;
+  readonly viewer: ViewerOptions;
+  readonly strictExit: boolean;
+}
 
-interface SimulatorConfig {
+interface SimulatorConfig extends ModeDefaults {
   readonly targetUrl: string;
   readonly mode: SimulatorMode;
-  readonly durationSec: number;
-  readonly bots: number;
-  readonly readers: number;
-  readonly viewers: number;
-  readonly radius: number;
-  readonly cookies: number;
+  readonly profile: ModeProfile;
 }
+
+interface PainterOptions {
+  readonly role: BotRole;
+  readonly fixedCookie?: string;
+  readonly pickCoords: () => { x: number; y: number };
+}
+
+const BASE_DEFAULTS: ModeDefaults = {
+  durationSec: 60,
+  bots: 0,
+  readers: 0,
+  viewers: 0,
+  radius: 128,
+  cookies: 4,
+};
+
+const ORIGIN_2X2: ViewportBounds = { minCx: -1, maxCx: 0, minCy: -1, maxCy: 0 };
+const HOTSPOT_1X1: ViewportBounds = { minCx: 0, maxCx: 0, minCy: 0, maxCy: 0 };
+const DEFAULT_VIEWER: ViewerOptions = {
+  initialBounds: ORIGIN_2X2,
+  panAndQuery: false,
+  startupStaggerMs: 1_500,
+};
+
+function defineProfile(
+  defaults: Partial<ModeDefaults>,
+  overrides: Partial<Omit<ModeProfile, 'defaults'>> = {},
+): ModeProfile {
+  return {
+    defaults: { ...BASE_DEFAULTS, ...defaults },
+    botPolicy: overrides.botPolicy ?? 'anonymous',
+    coords: overrides.coords ?? 'radius',
+    viewer: overrides.viewer ?? DEFAULT_VIEWER,
+    strictExit: overrides.strictExit ?? false,
+  };
+}
+
+const COMBINED_PROFILE = defineProfile({ bots: 64, readers: 32, viewers: 500 });
+
+const MODE_PROFILES: Record<SimulatorMode, ModeProfile> = {
+  mixed: defineProfile(
+    { durationSec: 15, bots: 20, viewers: 5 },
+    {
+      botPolicy: 'mixed',
+      viewer: { initialBounds: ORIGIN_2X2, panAndQuery: true, startupStaggerMs: 0 },
+      strictExit: true,
+    },
+  ),
+  writes: defineProfile({ bots: 128 }),
+  reads: defineProfile({ readers: 128 }),
+  sse: defineProfile(
+    { bots: 20, viewers: 1_500 },
+    {
+      coords: 'hotspot',
+      viewer: { initialBounds: HOTSPOT_1X1, panAndQuery: false, startupStaggerMs: 2_000 },
+    },
+  ),
+  cooldown: defineProfile({ bots: 128 }, { botPolicy: 'shared-cookie' }),
+  combined: COMBINED_PROFILE,
+  stress: COMBINED_PROFILE,
+  chunks: defineProfile({ bots: 128 }, { coords: 'unique-chunk' }),
+};
+
+const VALID_MODES = Object.keys(MODE_PROFILES);
+const READ_GRID_SIZE = 8;
+const READ_VIEWPORT_SIDE = Math.floor(Math.sqrt(MAX_CHUNKS_PER_REQUEST));
+const SETUP_CONCURRENCY = 16;
+const UNIQUE_CHUNK_ROW_WIDTH = 10_000;
+const UNIQUE_CHUNK_MARGIN = 1_000_000;
+const MAX_LATENCY_SAMPLES = 200_000;
+const JSON_HEADERS = { 'content-type': 'application/json' } as const;
 
 class LatencyTracker {
   private readonly samples: number[] = [];
@@ -95,13 +170,12 @@ interface SimulatorStats {
   sseActiveCurrent: number;
   sseActivePeak: number;
   sseEvents: number;
-  uniqueChunksTargeted: number;
   writeLatencies: LatencyTracker;
   readLatencies: LatencyTracker;
 }
 
 function isSimulatorMode(value: string): value is SimulatorMode {
-  return Object.hasOwn(MODE_DEFAULTS, value);
+  return Object.hasOwn(MODE_PROFILES, value);
 }
 
 function parseIntEnv(raw: string | undefined, fallback: number, min: number, name: string): number {
@@ -121,11 +195,13 @@ function loadSimulatorConfig(): SimulatorConfig {
   if (!isSimulatorMode(rawMode)) {
     throw new Error(`Invalid MODE "${rawMode}": expected one of ${VALID_MODES.join(', ')}`);
   }
-  const defaults = MODE_DEFAULTS[rawMode];
+  const profile = MODE_PROFILES[rawMode];
+  const { defaults } = profile;
   const targetUrl = (process.env.TARGET_URL ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
   return {
     targetUrl,
     mode: rawMode,
+    profile,
     durationSec: parseIntEnv(process.env.DURATION_SEC, defaults.durationSec, 1, 'DURATION_SEC'),
     bots: parseIntEnv(process.env.BOTS, defaults.bots, 0, 'BOTS'),
     readers: parseIntEnv(process.env.READERS, defaults.readers, 0, 'READERS'),
@@ -154,10 +230,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 function extractCookiePair(res: Response): string | null {
   const raw = res.headers.get('set-cookie');
-  if (!raw) {
-    return null;
-  }
-  return raw.split(';')[0] ?? null;
+  return raw ? (raw.split(';')[0] ?? null) : null;
 }
 
 function percentile(sorted: readonly number[], p: number): number {
@@ -168,45 +241,98 @@ function percentile(sorted: readonly number[], p: number): number {
   return sorted[idx] ?? 0;
 }
 
-function parseChunkSummaries(body: unknown): Array<{ cx: number; cy: number; ver: number }> {
-  if (typeof body !== 'object' || body === null || !('chunks' in body)) {
-    return [];
-  }
-  const rawChunks = body.chunks;
-  if (!Array.isArray(rawChunks)) {
-    return [];
-  }
-  const result: Array<{ cx: number; cy: number; ver: number }> = [];
-  for (const item of rawChunks) {
-    if (
-      typeof item === 'object' &&
-      item !== null &&
-      'cx' in item &&
-      'cy' in item &&
-      'ver' in item &&
-      typeof item.cx === 'number' &&
-      typeof item.cy === 'number' &&
-      typeof item.ver === 'number'
-    ) {
-      result.push({ cx: item.cx, cy: item.cy, ver: item.ver });
-    }
-  }
-  return result;
+function postPixel(
+  targetUrl: string,
+  pixel: PixelWriteRequest,
+  cookie: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(`${targetUrl}/api/pixels`, {
+    method: 'POST',
+    headers: cookie ? { ...JSON_HEADERS, cookie } : JSON_HEADERS,
+    body: JSON.stringify(pixel),
+    signal,
+  });
 }
 
-function pickHotspotCoords(): { x: number; y: number } {
+function createCoordPicker(
+  strategy: CoordsStrategy,
+  radius: number,
+): { pickCoords: () => { x: number; y: number }; uniqueCount: () => number } {
+  if (strategy === 'hotspot') {
+    return {
+      pickCoords: () => ({ x: randomInt(0, CHUNK_SIZE), y: randomInt(0, CHUNK_SIZE) }),
+      uniqueCount: () => 0,
+    };
+  }
+  if (strategy === 'unique-chunk') {
+    const baseCx = randomInt(
+      CHUNK_COORD_MIN + UNIQUE_CHUNK_MARGIN,
+      CHUNK_COORD_MAX - UNIQUE_CHUNK_MARGIN,
+    );
+    const baseCy = randomInt(
+      CHUNK_COORD_MIN + UNIQUE_CHUNK_MARGIN,
+      CHUNK_COORD_MAX - UNIQUE_CHUNK_MARGIN,
+    );
+    let nextIdx = 0;
+    return {
+      pickCoords: () => {
+        const idx = nextIdx++;
+        const cx = baseCx + (idx % UNIQUE_CHUNK_ROW_WIDTH);
+        const cy = baseCy + Math.floor(idx / UNIQUE_CHUNK_ROW_WIDTH);
+        return { x: cx * CHUNK_SIZE, y: cy * CHUNK_SIZE };
+      },
+      uniqueCount: () => nextIdx,
+    };
+  }
   return {
-    x: randomInt(0, CHUNK_SIZE),
-    y: randomInt(0, CHUNK_SIZE),
+    pickCoords: () => ({ x: randomInt(-radius, radius), y: randomInt(-radius, radius) }),
+    uniqueCount: () => 0,
   };
 }
 
-type BotRole = 'normal' | 'spammer' | 'unthrottled' | 'cooldown';
+function buildKnownVersions(
+  bounds: ViewportBounds,
+  cache: ReadonlyMap<string, number>,
+): KnownChunkVersions | undefined {
+  const known: KnownChunkVersions = {};
+  let count = 0;
+  for (let cy = bounds.minCy; cy <= bounds.maxCy; cy++) {
+    for (let cx = bounds.minCx; cx <= bounds.maxCx; cx++) {
+      const id = chunkId(cx, cy);
+      const ver = cache.get(id);
+      if (ver !== undefined) {
+        known[id] = ver;
+        count += 1;
+      }
+    }
+  }
+  return count > 0 ? known : undefined;
+}
 
-interface PainterOptions {
-  readonly role: BotRole;
-  readonly fixedCookie?: string;
-  readonly pickCoords: () => { x: number; y: number };
+function buildPainterOptions(
+  policy: BotPolicy,
+  botCount: number,
+  sharedCookies: readonly string[],
+  pickCoords: () => { x: number; y: number },
+): PainterOptions[] {
+  if (botCount === 0) {
+    return [];
+  }
+  if (policy === 'mixed') {
+    const normalCount = Math.max(1, Math.round(botCount * 0.7));
+    return Array.from({ length: botCount }, (_, i) => ({
+      role: i < normalCount ? 'normal' : 'spammer',
+      pickCoords,
+    }));
+  }
+  return Array.from({ length: botCount }, (_, i) => {
+    const fixedCookie =
+      policy === 'shared-cookie' ? sharedCookies[i % sharedCookies.length] : undefined;
+    return fixedCookie !== undefined
+      ? { role: 'unthrottled', fixedCookie, pickCoords }
+      : { role: 'unthrottled', pickCoords };
+  });
 }
 
 async function computeBotDelayMs(role: BotRole, res: Response): Promise<number> {
@@ -224,44 +350,52 @@ async function computeBotDelayMs(role: BotRole, res: Response): Promise<number> 
   return role === 'spammer' ? randomInt(150, 450) : 0;
 }
 
-/* oxlint-disable no-await-in-loop -- bot, reader, and SSE loops execute sequential I/O by design */
-async function seedReadGrid(targetUrl: string, signal: AbortSignal): Promise<void> {
-  const coords: Array<{ x: number; y: number; color: number }> = [];
-  for (let cy = 0; cy < READ_GRID_SIZE; cy++) {
-    for (let cx = 0; cx < READ_GRID_SIZE; cx++) {
-      coords.push({
-        x: cx * CHUNK_SIZE,
-        y: cy * CHUNK_SIZE,
-        color: 1 + ((cx + cy) % (PALETTE_SIZE - 1)),
-      });
-    }
-  }
-
+async function runPool(
+  count: number,
+  concurrency: number,
+  signal: AbortSignal,
+  task: (index: number) => Promise<void>,
+): Promise<void> {
   let cursor = 0;
-  let seeded = 0;
   const worker = async (): Promise<void> => {
     while (!signal.aborted) {
       const idx = cursor++;
-      const pixel = coords[idx];
-      if (!pixel) {
+      if (idx >= count) {
         return;
       }
-      const res = await fetch(`${targetUrl}/api/pixels`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(pixel),
-        signal,
-      });
-      await res.arrayBuffer();
-      if (res.status === 200) {
-        seeded += 1;
+      try {
+        /* oxlint-disable-next-line no-await-in-loop -- pool worker drains items sequentially */
+        await task(idx);
+      } catch (err) {
+        if (signal.aborted) {
+          return;
+        }
+        throw err;
       }
     }
   };
+  await Promise.all(Array.from({ length: Math.min(concurrency, count) }, () => worker()));
+}
 
-  await Promise.all(Array.from({ length: 16 }, () => worker()));
+async function seedReadGrid(targetUrl: string, signal: AbortSignal): Promise<void> {
+  const total = READ_GRID_SIZE * READ_GRID_SIZE;
+  let seeded = 0;
+  await runPool(total, SETUP_CONCURRENCY, signal, async (idx) => {
+    const cx = idx % READ_GRID_SIZE;
+    const cy = Math.floor(idx / READ_GRID_SIZE);
+    const res = await postPixel(
+      targetUrl,
+      { x: cx * CHUNK_SIZE, y: cy * CHUNK_SIZE, color: 1 + ((cx + cy) % (PALETTE_SIZE - 1)) },
+      null,
+      signal,
+    );
+    await res.arrayBuffer();
+    if (res.status === 200) {
+      seeded += 1;
+    }
+  });
   if (seeded === 0 && !signal.aborted) {
-    throw new Error(`Failed to seed read grid at ${targetUrl}: 0/${coords.length} chunks seeded`);
+    throw new Error(`Failed to seed read grid at ${targetUrl}: 0/${total} chunks seeded`);
   }
 }
 
@@ -271,19 +405,14 @@ async function mintCookies(
   signal: AbortSignal,
 ): Promise<string[]> {
   const cookies: string[] = [];
-  for (let i = 0; i < count && !signal.aborted; i++) {
-    const res = await fetch(`${targetUrl}/api/pixels`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ x: i, y: 0, color: 1 }),
-      signal,
-    });
+  await runPool(count, SETUP_CONCURRENCY, signal, async (idx) => {
+    const res = await postPixel(targetUrl, { x: idx, y: 0, color: 1 }, null, signal);
     await res.arrayBuffer();
     const cookie = extractCookiePair(res);
     if (cookie) {
       cookies.push(cookie);
     }
-  }
+  });
   if (cookies.length === 0 && !signal.aborted) {
     throw new Error(`Failed to acquire player_id cookies from ${targetUrl}`);
   }
@@ -291,42 +420,32 @@ async function mintCookies(
 }
 
 async function runPainterBot(
-  config: SimulatorConfig,
+  targetUrl: string,
   options: PainterOptions,
   stats: SimulatorStats,
   signal: AbortSignal,
 ): Promise<void> {
   let cookie: string | null = options.fixedCookie ?? null;
   const persistCookie = options.role === 'normal' || options.role === 'spammer';
-
-  // Stagger normal/spammer startup slightly so requests spread naturally across the window.
   if (persistCookie) {
     await sleep(randomInt(0, 500), signal);
   }
 
+  /* oxlint-disable no-await-in-loop -- bot issues sequential HTTP requests by design */
   while (!signal.aborted) {
     const { x, y } = options.pickCoords();
-    const color = randomInt(1, PALETTE_SIZE);
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (cookie) {
-      headers.cookie = cookie;
-    }
-
     const startedAt = performance.now();
     try {
-      const res = await fetch(`${config.targetUrl}/api/pixels`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ x, y, color }),
+      const res = await postPixel(
+        targetUrl,
+        { x, y, color: randomInt(1, PALETTE_SIZE) },
+        cookie,
         signal,
-      });
+      );
       stats.writeLatencies.add(performance.now() - startedAt);
 
       if (persistCookie) {
-        const nextCookie = extractCookiePair(res);
-        if (nextCookie) {
-          cookie = nextCookie;
-        }
+        cookie = extractCookiePair(res) ?? cookie;
       }
 
       if (res.status === 200 || res.status === 429) {
@@ -353,10 +472,11 @@ async function runPainterBot(
       await sleep(200, signal);
     }
   }
+  /* oxlint-enable no-await-in-loop */
 }
 
 async function runChunkReader(
-  config: SimulatorConfig,
+  targetUrl: string,
   stats: SimulatorStats,
   signal: AbortSignal,
 ): Promise<void> {
@@ -364,48 +484,41 @@ async function runChunkReader(
   const knownCache = new Map<string, number>();
   let iteration = 0;
 
+  /* oxlint-disable no-await-in-loop -- reader issues sequential chunk queries by design */
   while (!signal.aborted) {
     const minCx = randomInt(0, maxOrigin + 1);
     const minCy = randomInt(0, maxOrigin + 1);
-    const maxCx = minCx + READ_VIEWPORT_SIDE - 1;
-    const maxCy = minCy + READ_VIEWPORT_SIDE - 1;
-
+    const bounds: ViewportBounds = {
+      minCx,
+      maxCx: minCx + READ_VIEWPORT_SIDE - 1,
+      minCy,
+      maxCy: minCy + READ_VIEWPORT_SIDE - 1,
+    };
     const useWarmKnown = iteration % 2 === 1 && knownCache.size > 0;
     iteration += 1;
-
-    let payload: Record<string, unknown> = { minCx, maxCx, minCy, maxCy };
-    if (useWarmKnown) {
-      const known: Record<string, number> = {};
-      for (let cy = minCy; cy <= maxCy; cy++) {
-        for (let cx = minCx; cx <= maxCx; cx++) {
-          const id = chunkId(cx, cy);
-          const ver = knownCache.get(id);
-          if (ver !== undefined) {
-            known[id] = ver;
-          }
-        }
-      }
-      if (Object.keys(known).length > 0) {
-        payload = { minCx, maxCx, minCy, maxCy, known };
-      }
-    }
+    const known = useWarmKnown ? buildKnownVersions(bounds, knownCache) : undefined;
+    const payload: ChunksQueryRequest = known ? { ...bounds, known } : bounds;
 
     const startedAt = performance.now();
     try {
-      const res = await fetch(`${config.targetUrl}/api/chunks`, {
+      const res = await fetch(`${targetUrl}/api/chunks`, {
         method: 'QUERY',
-        headers: { 'content-type': 'application/json' },
+        headers: JSON_HEADERS,
         body: JSON.stringify(payload),
         signal,
       });
       stats.readLatencies.add(performance.now() - startedAt);
 
       if (res.status === 200) {
-        const chunks = parseChunkSummaries(await res.json());
-        stats.chunkQueries += 1;
-        stats.chunksReturned += chunks.length;
-        for (const chunk of chunks) {
-          knownCache.set(chunkId(chunk.cx, chunk.cy), chunk.ver);
+        const parsed = chunksResponseSchema.safeParse(await res.json());
+        if (parsed.success) {
+          stats.chunkQueries += 1;
+          stats.chunksReturned += parsed.data.chunks.length;
+          for (const chunk of parsed.data.chunks) {
+            knownCache.set(chunkId(chunk.cx, chunk.cy), chunk.ver);
+          }
+        } else {
+          stats.errors += 1;
         }
         continue;
       }
@@ -421,16 +534,74 @@ async function runChunkReader(
       await sleep(200, signal);
     }
   }
+  /* oxlint-enable no-await-in-loop */
 }
 
-interface ViewerOptions {
-  readonly initialBounds: ViewportBounds;
-  readonly panAndQuery: boolean;
-  readonly startupStaggerMs: number;
+function startViewportPanner(
+  targetUrl: string,
+  cookie: string,
+  state: { clientId: string | null; bounds: ViewportBounds },
+  stats: SimulatorStats,
+  signal: AbortSignal,
+): ReturnType<typeof setInterval> {
+  const timer = setInterval(() => {
+    if (!state.clientId || signal.aborted) {
+      return;
+    }
+    const shiftX = randomInt(-1, 1);
+    const shiftY = randomInt(-1, 1);
+    state.bounds = { minCx: shiftX, maxCx: shiftX + 1, minCy: shiftY, maxCy: shiftY + 1 };
+    const { clientId, bounds } = state;
+    void (async () => {
+      try {
+        const vpRes = await fetch(`${targetUrl}/api/stream/${clientId}/viewport`, {
+          method: 'PUT',
+          headers: { ...JSON_HEADERS, cookie },
+          body: JSON.stringify(bounds),
+          signal,
+        });
+        if (vpRes.status === 204) {
+          stats.viewportUpdates += 1;
+        } else {
+          await vpRes.arrayBuffer();
+          stats.errors += 1;
+        }
+      } catch {
+        if (!signal.aborted) {
+          stats.errors += 1;
+        }
+      }
+    })();
+  }, 4_000);
+  timer.unref();
+  return timer;
+}
+
+function handleSseFrame(
+  frame: string,
+  stats: SimulatorStats,
+  onInit: (clientId: string) => void,
+): void {
+  if (frame.startsWith('event: init\n')) {
+    const dataLine = frame.split('\n')[1] ?? '';
+    if (!dataLine.startsWith('data: ')) {
+      return;
+    }
+    try {
+      const parsed = sseInitEventSchema.safeParse(JSON.parse(dataLine.slice('data: '.length)));
+      if (parsed.success) {
+        onInit(parsed.data.clientId);
+      }
+    } catch {
+      stats.errors += 1;
+    }
+  } else if (frame.startsWith('data: ')) {
+    stats.sseEvents += 1;
+  }
 }
 
 async function runSseViewer(
-  config: SimulatorConfig,
+  targetUrl: string,
   options: ViewerOptions,
   stats: SimulatorStats,
   signal: AbortSignal,
@@ -439,78 +610,51 @@ async function runSseViewer(
     await sleep(randomInt(0, options.startupStaggerMs), signal);
   }
 
-  let bounds = options.initialBounds;
+  const state: { clientId: string | null; bounds: ViewportBounds } = {
+    clientId: null,
+    bounds: options.initialBounds,
+  };
 
+  /* oxlint-disable no-await-in-loop -- SSE viewer reconnects and reads stream chunks sequentially */
   while (!signal.aborted) {
     let shiftTimer: ReturnType<typeof setInterval> | null = null;
     let countedActive = false;
+    state.clientId = null;
     try {
-      const streamUrl =
-        `${config.targetUrl}/api/stream?minCx=${bounds.minCx}&maxCx=${bounds.maxCx}` +
-        `&minCy=${bounds.minCy}&maxCy=${bounds.maxCy}`;
-      const res = await fetch(streamUrl, { signal });
+      const { minCx, maxCx, minCy, maxCy } = state.bounds;
+      const res = await fetch(
+        `${targetUrl}/api/stream?minCx=${minCx}&maxCx=${maxCx}&minCy=${minCy}&maxCy=${maxCy}`,
+        { signal },
+      );
       if (res.status !== 200 || !res.body) {
+        await res.arrayBuffer();
         stats.errors += 1;
         await sleep(500, signal);
         continue;
       }
 
-      const cookie = extractCookiePair(res);
       if (options.panAndQuery) {
-        const queryRes = await fetch(`${config.targetUrl}/api/chunks`, {
+        const cookie = extractCookiePair(res);
+        const queryRes = await fetch(`${targetUrl}/api/chunks`, {
           method: 'QUERY',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(bounds),
+          headers: JSON_HEADERS,
+          body: JSON.stringify(state.bounds),
           signal,
         });
+        await queryRes.arrayBuffer();
         if (queryRes.status === 200) {
           stats.chunkQueries += 1;
-          await queryRes.arrayBuffer();
         } else {
           stats.errors += 1;
+        }
+        if (cookie) {
+          shiftTimer = startViewportPanner(targetUrl, cookie, state, stats, signal);
         }
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let clientId: string | null = null;
-
-      if (options.panAndQuery) {
-        shiftTimer = setInterval(() => {
-          if (!clientId || !cookie || signal.aborted) {
-            return;
-          }
-          const shiftX = randomInt(-1, 1);
-          const shiftY = randomInt(-1, 1);
-          bounds = {
-            minCx: shiftX,
-            maxCx: shiftX + 1,
-            minCy: shiftY,
-            maxCy: shiftY + 1,
-          };
-          void (async () => {
-            try {
-              const vpRes = await fetch(`${config.targetUrl}/api/stream/${clientId}/viewport`, {
-                method: 'PUT',
-                headers: { 'content-type': 'application/json', cookie },
-                body: JSON.stringify(bounds),
-                signal,
-              });
-              if (vpRes.status === 204) {
-                stats.viewportUpdates += 1;
-              } else {
-                stats.errors += 1;
-              }
-            } catch {
-              if (!signal.aborted) {
-                stats.errors += 1;
-              }
-            }
-          })();
-        }, 4_000);
-        shiftTimer.unref();
-      }
 
       while (!signal.aborted) {
         const { done, value } = await reader.read();
@@ -519,38 +663,20 @@ async function runSseViewer(
         }
         buffer += decoder.decode(value, { stream: true });
 
-        while (true) {
-          const idx = buffer.indexOf('\n\n');
-          if (idx === -1) {
-            break;
-          }
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-
-          if (frame.startsWith('event: init\n')) {
-            const dataLine = frame.split('\n')[1] ?? '';
-            if (dataLine.startsWith('data: ')) {
-              try {
-                const parsed = sseInitEventSchema.safeParse(
-                  JSON.parse(dataLine.slice('data: '.length)),
-                );
-                if (parsed.success) {
-                  clientId = parsed.data.clientId;
-                  if (!countedActive) {
-                    countedActive = true;
-                    stats.sseActiveCurrent += 1;
-                    if (stats.sseActiveCurrent > stats.sseActivePeak) {
-                      stats.sseActivePeak = stats.sseActiveCurrent;
-                    }
-                  }
-                }
-              } catch {
-                stats.errors += 1;
+        let idx = buffer.indexOf('\n\n');
+        while (idx !== -1) {
+          handleSseFrame(buffer.slice(0, idx), stats, (id) => {
+            state.clientId = id;
+            if (!countedActive) {
+              countedActive = true;
+              stats.sseActiveCurrent += 1;
+              if (stats.sseActiveCurrent > stats.sseActivePeak) {
+                stats.sseActivePeak = stats.sseActiveCurrent;
               }
             }
-          } else if (frame.startsWith('data: ')) {
-            stats.sseEvents += 1;
-          }
+          });
+          buffer = buffer.slice(idx + 2);
+          idx = buffer.indexOf('\n\n');
         }
       }
     } catch {
@@ -568,11 +694,12 @@ async function runSseViewer(
       }
     }
   }
+  /* oxlint-enable no-await-in-loop */
 }
-/* oxlint-enable no-await-in-loop */
 
 async function main(): Promise<void> {
   const config = loadSimulatorConfig();
+  const { profile, targetUrl } = config;
   const stats: SimulatorStats = {
     placed200: 0,
     rejected429: 0,
@@ -583,7 +710,6 @@ async function main(): Promise<void> {
     sseActiveCurrent: 0,
     sseActivePeak: 0,
     sseEvents: 0,
-    uniqueChunksTargeted: 0,
     writeLatencies: new LatencyTracker(),
     readLatencies: new LatencyTracker(),
   };
@@ -595,135 +721,55 @@ async function main(): Promise<void> {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 
-  if (config.readers > 0) {
-    await seedReadGrid(config.targetUrl, controller.signal);
-  }
-
-  let sharedCookies: string[] = [];
-  if (config.mode === 'cooldown' && config.bots > 0) {
-    sharedCookies = await mintCookies(config.targetUrl, config.cookies, controller.signal);
-  }
-
+  const [sharedCookies] = await Promise.all([
+    profile.botPolicy === 'shared-cookie' && config.bots > 0
+      ? mintCookies(targetUrl, config.cookies, controller.signal)
+      : Promise.resolve<string[]>([]),
+    config.readers > 0 ? seedReadGrid(targetUrl, controller.signal) : Promise.resolve(),
+  ]);
   if (controller.signal.aborted) {
     return;
   }
 
-  const normalCount =
-    config.mode === 'mixed' && config.bots > 0 ? Math.max(1, Math.round(config.bots * 0.7)) : 0;
-  const spammerCount = config.mode === 'mixed' ? Math.max(0, config.bots - normalCount) : 0;
+  const coordPicker = createCoordPicker(profile.coords, config.radius);
+  const painterOptions = buildPainterOptions(
+    profile.botPolicy,
+    config.bots,
+    sharedCookies,
+    coordPicker.pickCoords,
+  );
+  const normalCount = painterOptions.filter((p) => p.role === 'normal').length;
 
   console.log(
-    `[simulate] mode=${config.mode} target=${config.targetUrl} duration=${config.durationSec}s ` +
+    `[simulate] mode=${config.mode} target=${targetUrl} duration=${config.durationSec}s ` +
       `bots=${config.bots} readers=${config.readers} viewers=${config.viewers}` +
-      (config.mode === 'mixed' ? ` (normal=${normalCount}, spammer=${spammerCount})` : '') +
-      (config.mode === 'cooldown' ? ` (cookies=${sharedCookies.length})` : ''),
+      (profile.botPolicy === 'mixed'
+        ? ` (normal=${normalCount}, spammer=${config.bots - normalCount})`
+        : '') +
+      (profile.botPolicy === 'shared-cookie' ? ` (cookies=${sharedCookies.length})` : ''),
   );
-
-  const randomRadiusCoords = (): { x: number; y: number } => ({
-    x: randomInt(-config.radius, config.radius),
-    y: randomInt(-config.radius, config.radius),
-  });
-
-  const baseCx = randomInt(-10_000_000, 10_000_000);
-  const baseCy = randomInt(-10_000_000, 10_000_000);
-  const uniqueChunkCoords = (): { x: number; y: number } => {
-    const idx = stats.uniqueChunksTargeted;
-    stats.uniqueChunksTargeted += 1;
-    const cx = baseCx + (idx % 10_000);
-    const cy = baseCy + Math.floor(idx / 10_000);
-    return { x: cx * CHUNK_SIZE, y: cy * CHUNK_SIZE };
-  };
 
   const startedAt = performance.now();
   const timeout = setTimeout(stop, config.durationSec * 1_000);
   timeout.unref();
 
-  const tasks: Promise<void>[] = [];
-  if (config.mode === 'mixed') {
-    for (let i = 0; i < normalCount; i++) {
-      tasks.push(
-        runPainterBot(
-          config,
-          { role: 'normal', pickCoords: randomRadiusCoords },
-          stats,
-          controller.signal,
-        ),
-      );
-    }
-    for (let i = 0; i < spammerCount; i++) {
-      tasks.push(
-        runPainterBot(
-          config,
-          { role: 'spammer', pickCoords: randomRadiusCoords },
-          stats,
-          controller.signal,
-        ),
-      );
-    }
-  } else if (config.mode === 'cooldown') {
-    for (let i = 0; i < config.bots; i++) {
-      tasks.push(
-        runPainterBot(
-          config,
-          {
-            role: 'cooldown',
-            fixedCookie: sharedCookies[i % sharedCookies.length],
-            pickCoords: randomRadiusCoords,
-          },
-          stats,
-          controller.signal,
-        ),
-      );
-    }
-  } else {
-    const pickCoords =
-      config.mode === 'sse'
-        ? pickHotspotCoords
-        : config.mode === 'chunks'
-          ? uniqueChunkCoords
-          : randomRadiusCoords;
-    for (let i = 0; i < config.bots; i++) {
-      tasks.push(
-        runPainterBot(config, { role: 'unthrottled', pickCoords }, stats, controller.signal),
-      );
-    }
-  }
-
-  for (let i = 0; i < config.readers; i++) {
-    tasks.push(runChunkReader(config, stats, controller.signal));
-  }
-
-  const viewerOptions: ViewerOptions =
-    config.mode === 'mixed'
-      ? {
-          initialBounds: { minCx: -1, maxCx: 0, minCy: -1, maxCy: 0 },
-          panAndQuery: true,
-          startupStaggerMs: 0,
-        }
-      : config.mode === 'sse'
-        ? {
-            initialBounds: { minCx: 0, maxCx: 0, minCy: 0, maxCy: 0 },
-            panAndQuery: false,
-            startupStaggerMs: 2_000,
-          }
-        : {
-            initialBounds: { minCx: -1, maxCx: 0, minCy: -1, maxCy: 0 },
-            panAndQuery: false,
-            startupStaggerMs: 1_500,
-          };
-
-  for (let i = 0; i < config.viewers; i++) {
-    tasks.push(runSseViewer(config, viewerOptions, stats, controller.signal));
-  }
-
-  await Promise.allSettled(tasks);
+  await Promise.allSettled([
+    ...painterOptions.map((opts) => runPainterBot(targetUrl, opts, stats, controller.signal)),
+    ...Array.from({ length: config.readers }, () =>
+      runChunkReader(targetUrl, stats, controller.signal),
+    ),
+    ...Array.from({ length: config.viewers }, () =>
+      runSseViewer(targetUrl, profile.viewer, stats, controller.signal),
+    ),
+  ]);
   clearTimeout(timeout);
 
   const elapsedSec = Math.max(0.001, (performance.now() - startedAt) / 1_000);
-  const totalWrites = stats.placed200 + stats.rejected429;
-  const totalRequests = totalWrites + stats.chunkQueries + stats.viewportUpdates;
+  const totalRequests =
+    stats.placed200 + stats.rejected429 + stats.chunkQueries + stats.viewportUpdates;
+  const uniqueChunksTargeted = coordPicker.uniqueCount();
 
-  const summary: Record<string, unknown> = {
+  const summary = {
     mode: config.mode,
     elapsedSec: Number(elapsedSec.toFixed(2)),
     totalRequests,
@@ -736,21 +782,14 @@ async function main(): Promise<void> {
     ssePeakConnected: stats.sseActivePeak,
     sseEventsReceived: stats.sseEvents,
     errors: stats.errors,
+    ...(uniqueChunksTargeted > 0 ? { uniqueChunksTargeted } : {}),
+    ...(stats.writeLatencies.count > 0 ? { writeLatencyMs: stats.writeLatencies.summary() } : {}),
+    ...(stats.readLatencies.count > 0 ? { readLatencyMs: stats.readLatencies.summary() } : {}),
   };
-
-  if (config.mode === 'chunks') {
-    summary.uniqueChunksTargeted = stats.uniqueChunksTargeted;
-  }
-  if (stats.writeLatencies.count > 0) {
-    summary.writeLatencyMs = stats.writeLatencies.summary();
-  }
-  if (stats.readLatencies.count > 0) {
-    summary.readLatencyMs = stats.readLatencies.summary();
-  }
 
   console.log(JSON.stringify(summary, null, 2));
 
-  if (config.mode === 'mixed') {
+  if (profile.strictExit) {
     if (stats.errors > 0 || stats.placed200 === 0) {
       process.exitCode = 1;
     }
