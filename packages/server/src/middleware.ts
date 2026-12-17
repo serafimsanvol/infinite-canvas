@@ -2,7 +2,13 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { MAX_JSON_BODY_BYTES } from '@infinite-canvas/shared';
 import type { Logger } from './logger.ts';
-import { isHealthProbeUrl } from './otel.ts';
+import {
+  isHealthProbeUrl,
+  isSseStreamRequest,
+  recordHttpRequestFinished,
+  recordHttpRequestStarted,
+  tagActiveHttpRoute,
+} from './otel.ts';
 
 function formatZodError(err: ZodError): string {
   const issue = err.issues[0];
@@ -21,8 +27,32 @@ function getHttpErrorStatus(err: unknown): number | undefined {
 }
 
 export function methodNotAllowed(allow: string): RequestHandler {
-  return (_req, res) => {
+  return (req, res) => {
+    tagActiveHttpRoute(req);
     res.set('Allow', allow).status(405).json({ error: 'Method not allowed' });
+  };
+}
+
+export function createActiveRequestsMiddleware(): RequestHandler {
+  return (req, res, next) => {
+    if (isHealthProbeUrl(req.originalUrl) || isSseStreamRequest(req.method, req.originalUrl)) {
+      next();
+      return;
+    }
+
+    let finished = false;
+    const onDone = (): void => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      recordHttpRequestFinished();
+    };
+
+    recordHttpRequestStarted();
+    res.once('finish', onDone);
+    res.once('close', onDone);
+    next();
   };
 }
 

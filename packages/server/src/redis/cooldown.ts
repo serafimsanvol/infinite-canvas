@@ -1,6 +1,6 @@
 import type { Redis } from 'ioredis';
 import type { Logger } from '../logger.ts';
-import { withSpan } from '../otel.ts';
+import { withRedisSpan } from '../otel.ts';
 
 export type CooldownClaimResult = { allowed: true } | { allowed: false; retryAfterMs: number };
 
@@ -13,7 +13,7 @@ export async function claimCooldown(
   playerId: string,
   cooldownMs: number,
 ): Promise<CooldownClaimResult> {
-  return withSpan('cooldown.claim', { 'cooldown.ms': cooldownMs }, async (span) => {
+  return withRedisSpan('cooldown.claim', { 'cooldown.ms': cooldownMs }, async (span) => {
     if (cooldownMs <= 0) {
       span.setAttribute('cooldown.allowed', true);
       return { allowed: true };
@@ -48,11 +48,11 @@ export async function releaseCooldown(
   playerId: string,
   logger: Logger,
 ): Promise<void> {
-  await withSpan('cooldown.release', {}, async () => {
-    try {
+  try {
+    await withRedisSpan('cooldown.release', {}, async () => {
       await redis.del(cooldownKey(playerId));
-    } catch (err: unknown) {
-      logger.warn({ err, playerId }, 'Failed to roll back player cooldown');
-    }
-  });
+    });
+  } catch (err: unknown) {
+    logger.warn({ err, playerId }, 'Failed to roll back player cooldown');
+  }
 }

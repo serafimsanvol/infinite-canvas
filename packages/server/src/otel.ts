@@ -1,5 +1,6 @@
 import {
   SpanStatusCode,
+  context,
   metrics,
   trace,
   type Attributes,
@@ -10,6 +11,7 @@ import {
   type Tracer,
   type UpDownCounter,
 } from '@opentelemetry/api';
+import { RPCType, getRPCMetadata } from '@opentelemetry/core';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
@@ -18,19 +20,33 @@ import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import type { AppConfig } from './config.ts';
+import {
+  startRedisMetrics,
+  type RedisMetricsClients,
+  type RedisMetricsHandle,
+} from './redis/metrics.ts';
+import { DURATION_SECONDS_BUCKETS, startRuntimeMetrics } from './runtime-metrics.ts';
 
 export const OTEL_SCOPE_NAME = 'infinite-canvas';
 const DEFAULT_METRIC_EXPORT_INTERVAL_MS = 10_000;
 
 const HEALTH_PROBE_PATHS = new Set(['/healthz', '/readyz']);
 
-export function isHealthProbeUrl(url: string | undefined): boolean {
+function extractPathname(url: string | undefined): string {
   if (!url) {
-    return false;
+    return '';
   }
   const queryIdx = url.indexOf('?');
   const pathname = queryIdx === -1 ? url : url.slice(0, queryIdx);
-  return HEALTH_PROBE_PATHS.has(pathname);
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+}
+
+export function isHealthProbeUrl(url: string | undefined): boolean {
+  return HEALTH_PROBE_PATHS.has(extractPathname(url));
+}
+
+export function isSseStreamRequest(method: string | undefined, url: string | undefined): boolean {
+  return method?.toUpperCase() === 'GET' && extractPathname(url) === '/api/stream';
 }
 
 export function nowEpochMicros(): number {
@@ -39,6 +55,7 @@ export function nowEpochMicros(): number {
 
 export interface TelemetryHandle {
   readonly enabled: boolean;
+  attachRedis(clients: RedisMetricsClients): void;
   shutdown(): Promise<void>;
 }
 
@@ -54,6 +71,9 @@ export function initTelemetry(
   if (!endpoint) {
     return {
       enabled: false,
+      attachRedis(): void {
+        // No-op when OTLP export is disabled.
+      },
       async shutdown(): Promise<void> {
         // No-op when OTLP export is disabled.
       },
@@ -90,27 +110,57 @@ export function initTelemetry(
   });
 
   sdk.start();
+  const runtimeMetrics = startRuntimeMetrics(OTEL_SCOPE_NAME);
+  let redisMetrics: RedisMetricsHandle | null = null;
 
   return {
     enabled: true,
-    shutdown(): Promise<void> {
-      return sdk.shutdown();
+    attachRedis(clients: RedisMetricsClients): void {
+      redisMetrics?.stop();
+      redisMetrics = startRedisMetrics(OTEL_SCOPE_NAME, clients);
+    },
+    async shutdown(): Promise<void> {
+      try {
+        await sdk.shutdown();
+      } finally {
+        runtimeMetrics.stop();
+        redisMetrics?.stop();
+        redisMetrics = null;
+      }
     },
   };
 }
 
-interface CanvasMetrics {
+export type RedisOperationName =
+  | 'pixel.write'
+  | 'chunks.mget_versions'
+  | 'chunks.mget_data'
+  | 'cooldown.claim'
+  | 'cooldown.release';
+
+const REDIS_SPAN_NAMES: Readonly<Record<RedisOperationName, string>> = {
+  'pixel.write': 'redis.pixel.write',
+  'chunks.mget_versions': 'redis.chunks.mget_versions',
+  'chunks.mget_data': 'redis.chunks.mget_data',
+  'cooldown.claim': 'cooldown.claim',
+  'cooldown.release': 'cooldown.release',
+};
+
+interface ServerMetrics {
   pixelsPlaced: Counter;
   cooldownRejections: Counter;
   activeSseClients: UpDownCounter;
   broadcastLatencyMs: Histogram;
   viewportChunksFetched: Histogram;
+  activeHttpRequests: UpDownCounter;
+  redisOperationDuration: Histogram;
+  redisOperationErrors: Counter;
 }
 
 let cachedMeterProvider: MeterProvider | null = null;
-let cachedMetrics: CanvasMetrics | null = null;
+let cachedMetrics: ServerMetrics | null = null;
 
-function getCanvasMetrics(): CanvasMetrics {
+function getServerMetrics(): ServerMetrics {
   const provider = metrics.getMeterProvider();
   if (cachedMetrics && cachedMeterProvider === provider) {
     return cachedMetrics;
@@ -135,35 +185,66 @@ function getCanvasMetrics(): CanvasMetrics {
     viewportChunksFetched: meter.createHistogram('canvas_viewport_chunks_fetched', {
       description: 'Number of chunks fetched per viewport query',
     }),
+    activeHttpRequests: meter.createUpDownCounter('http_server_active_requests', {
+      description: 'Current number of active in-flight HTTP requests (excluding SSE streams)',
+    }),
+    redisOperationDuration: meter.createHistogram('redis_operation_duration', {
+      description: 'Duration of Redis operations in seconds',
+      unit: 's',
+      advice: { explicitBucketBoundaries: DURATION_SECONDS_BUCKETS },
+    }),
+    redisOperationErrors: meter.createCounter('redis_operation_errors_total', {
+      description: 'Total number of failed Redis operations',
+    }),
   };
 
   return cachedMetrics;
 }
 
 export function recordPixelPlaced(): void {
-  getCanvasMetrics().pixelsPlaced.add(1);
+  getServerMetrics().pixelsPlaced.add(1);
 }
 
 export function recordCooldownRejection(): void {
-  getCanvasMetrics().cooldownRejections.add(1);
+  getServerMetrics().cooldownRejections.add(1);
 }
 
 export function recordSseClientConnected(): void {
-  getCanvasMetrics().activeSseClients.add(1);
+  getServerMetrics().activeSseClients.add(1);
 }
 
 export function recordSseClientDisconnected(count = 1): void {
   if (count > 0) {
-    getCanvasMetrics().activeSseClients.add(-count);
+    getServerMetrics().activeSseClients.add(-count);
   }
 }
 
 export function recordBroadcastLatencyMs(latencyMs: number): void {
-  getCanvasMetrics().broadcastLatencyMs.record(Math.max(0, latencyMs));
+  getServerMetrics().broadcastLatencyMs.record(Math.max(0, latencyMs));
 }
 
 export function recordViewportChunksFetched(count: number): void {
-  getCanvasMetrics().viewportChunksFetched.record(count);
+  getServerMetrics().viewportChunksFetched.record(count);
+}
+
+export function recordHttpRequestStarted(): void {
+  getServerMetrics().activeHttpRequests.add(1);
+}
+
+export function recordHttpRequestFinished(): void {
+  getServerMetrics().activeHttpRequests.add(-1);
+}
+
+export function recordRedisOperation(
+  operation: RedisOperationName,
+  durationSeconds: number,
+  failed: boolean,
+): void {
+  const m = getServerMetrics();
+  m.redisOperationDuration.record(Math.max(0, durationSeconds), { operation });
+  if (failed) {
+    m.redisOperationErrors.add(1, { operation });
+  }
 }
 
 export function getTracer(): Tracer {
@@ -177,10 +258,6 @@ export interface HttpRouteRequest {
 }
 
 export function tagActiveHttpRoute(req: HttpRouteRequest): void {
-  const span = trace.getActiveSpan();
-  if (!span) {
-    return;
-  }
   const routePath =
     typeof req.route === 'object' &&
     req.route !== null &&
@@ -192,11 +269,20 @@ export function tagActiveHttpRoute(req: HttpRouteRequest): void {
   if (!route) {
     return;
   }
-  span.setAttribute('http.route', route);
-  span.updateName(`${req.method} ${route}`);
+
+  const rpcMetadata = getRPCMetadata(context.active());
+  if (rpcMetadata?.type === RPCType.HTTP) {
+    rpcMetadata.route = route;
+  }
+
+  const span = trace.getActiveSpan();
+  if (span) {
+    span.setAttribute('http.route', route);
+    span.updateName(`${req.method} ${route}`);
+  }
 }
 
-export async function withSpan<T>(
+async function withSpan<T>(
   name: string,
   attributes: Attributes,
   fn: (span: Span) => Promise<T>,
@@ -216,4 +302,21 @@ export async function withSpan<T>(
       span.end();
     }
   });
+}
+
+export async function withRedisSpan<T>(
+  operation: RedisOperationName,
+  attributes: Attributes,
+  fn: (span: Span) => Promise<T>,
+): Promise<T> {
+  const startMs = performance.now();
+  let failed = false;
+  try {
+    return await withSpan(REDIS_SPAN_NAMES[operation], attributes, fn);
+  } catch (err: unknown) {
+    failed = true;
+    throw err;
+  } finally {
+    recordRedisOperation(operation, (performance.now() - startMs) / 1_000, failed);
+  }
 }

@@ -2,35 +2,12 @@ import { Router } from 'express';
 import type { Redis } from 'ioredis';
 import { READY_PING_TIMEOUT_MS } from '../constants.ts';
 import { methodNotAllowed } from '../middleware.ts';
+import { raceWithTimeout } from '../redis/client.ts';
 
 export interface HealthRouterDeps {
   redis: Redis;
   isShuttingDown: () => boolean;
   pingTimeoutMs?: number;
-}
-
-async function pingRedisWithinTimeout(redis: Redis, timeoutMs: number): Promise<boolean> {
-  const pingPromise = redis.ping().then(
-    (reply) => reply === 'PONG',
-    () => false,
-  );
-
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      pingPromise,
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => {
-          resolve(false);
-        }, timeoutMs);
-        timer.unref();
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
 }
 
 export function createHealthRouter(deps: HealthRouterDeps): Router {
@@ -53,8 +30,8 @@ export function createHealthRouter(deps: HealthRouterDeps): Router {
         return;
       }
 
-      const redisOk = await pingRedisWithinTimeout(deps.redis, pingTimeoutMs);
-      if (!redisOk) {
+      const reply = await raceWithTimeout(deps.redis.ping(), pingTimeoutMs, null);
+      if (reply !== 'PONG') {
         res.status(503).json({ status: 'not_ready', reason: 'redis_unavailable' });
         return;
       }

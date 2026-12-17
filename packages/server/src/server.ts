@@ -24,6 +24,7 @@ const sseHub = createSseHub();
 const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
   sseHub.broadcast(event);
 });
+telemetry.attachRedis({ primary: redis, pubsub: pubsub.subscriber });
 
 let isShuttingDown = false;
 

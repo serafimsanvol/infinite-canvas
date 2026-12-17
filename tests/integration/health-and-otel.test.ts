@@ -61,6 +61,16 @@ const otlpMetricsPayloadSchema = z.object({
                         dataPoints: z.array(
                           z.object({
                             count: z.union([z.number(), z.string()]).optional(),
+                            attributes: z
+                              .array(
+                                z.object({
+                                  key: z.string(),
+                                  value: z.object({
+                                    stringValue: z.string().optional(),
+                                  }),
+                                }),
+                              )
+                              .optional(),
                           }),
                         ),
                       })
@@ -404,9 +414,10 @@ describe('Health probes, readiness, OTel export & graceful shutdown (integration
       assert.equal(spanNames.has('GET /healthz'), false);
       assert.equal(spanNames.has('GET /readyz'), false);
 
-      // 6. Verify all 5 exported OTLP metrics.
+      // 6. Verify all exported OTLP metrics (canvas, HTTP RED, Node.js runtime, Redis).
       assert.ok(metricBatches.length > 0, 'Expected at least one OTLP metric batch');
       const metricNames = new Set<string>();
+      const httpRoutesOnDuration = new Set<string>();
       let broadcastSampleCount = 0;
       for (const raw of metricBatches) {
         const payload = otlpMetricsPayloadSchema.parse(JSON.parse(raw));
@@ -417,6 +428,15 @@ describe('Health probes, readiness, OTel export & graceful shutdown (integration
               if (metric.name === 'canvas_broadcast_latency_ms' && metric.histogram) {
                 for (const dp of metric.histogram.dataPoints) {
                   broadcastSampleCount += Number(dp.count ?? 0);
+                }
+              }
+              if (metric.name === 'http.server.request.duration' && metric.histogram) {
+                for (const dp of metric.histogram.dataPoints) {
+                  for (const attr of dp.attributes ?? []) {
+                    if (attr.key === 'http.route' && attr.value.stringValue) {
+                      httpRoutesOnDuration.add(attr.value.stringValue);
+                    }
+                  }
                 }
               }
             }
@@ -430,12 +450,29 @@ describe('Health probes, readiness, OTel export & graceful shutdown (integration
         'canvas_active_sse_clients',
         'canvas_broadcast_latency_ms',
         'canvas_viewport_chunks_fetched',
+        'http.server.request.duration',
+        'http_server_active_requests',
+        'nodejs_eventloop_delay',
+        'nodejs_eventloop_utilization_ratio',
+        'process_memory_usage',
+        'process_cpu_time',
+        'nodejs_active_resources',
+        'redis_operation_duration',
+        'redis_connection_ready',
+        'redis_memory_used',
+        'redis_memory_max',
+        'redis_connected_clients',
+        'redis_keys',
       ]) {
         assert.ok(
           metricNames.has(expected),
           `Missing exported metric ${expected}; got: ${[...metricNames].join(', ')}`,
         );
       }
+      assert.ok(
+        httpRoutesOnDuration.has('/api/pixels') && httpRoutesOnDuration.has('/api/chunks'),
+        `Expected http.route on http.server.request.duration; got: ${[...httpRoutesOnDuration].join(', ')}`,
+      );
       assert.ok(
         broadcastSampleCount >= 1,
         `Expected >=1 canvas_broadcast_latency_ms sample, got ${broadcastSampleCount}`,
