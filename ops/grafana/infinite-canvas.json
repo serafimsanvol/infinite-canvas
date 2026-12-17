@@ -1,5 +1,5 @@
 {
-  "description": "Collaborative Infinite Canvas metrics, HTTP RED, Node.js runtime health, Redis metrics, and OpenTelemetry traces",
+  "description": "Essential Collaborative Infinite Canvas metrics: KPI stats, canvas activity, HTTP RED, runtime/Redis bottlenecks, and traces",
   "editable": false,
   "graphTooltip": 1,
   "panels": [
@@ -348,8 +348,8 @@
       "id": 10,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -379,46 +379,6 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "fillOpacity": 20,
-            "lineInterpolation": "stepAfter",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 5
-      },
-      "id": 11,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(canvas_active_sse_clients)",
-          "legendFormat": "Active SSE clients",
-          "refId": "A"
-        }
-      ],
-      "title": "Active SSE Clients",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
             "lineWidth": 2
@@ -430,14 +390,14 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
-        "y": 13
+        "x": 12,
+        "y": 5
       },
-      "id": 12,
+      "id": 11,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -465,65 +425,12 @@
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 13
-      },
-      "id": 13,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(canvas_viewport_chunks_fetched_bucket[1m])))",
-          "legendFormat": "p50 chunks",
-          "refId": "A"
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(canvas_viewport_chunks_fetched_bucket[1m])))",
-          "legendFormat": "p95 chunks",
-          "refId": "B"
-        },
-        {
-          "expr": "sum(rate(canvas_viewport_chunks_fetched_sum[1m])) / clamp_min(sum(rate(canvas_viewport_chunks_fetched_count[1m])), 1e-9)",
-          "legendFormat": "avg chunks",
-          "refId": "C"
-        }
-      ],
-      "title": "Viewport Chunks Fetched per Query",
-      "type": "timeseries"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 13
       },
       "id": 200,
       "title": "HTTP RED",
@@ -549,13 +456,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 22
+        "y": 14
       },
       "id": 20,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -580,54 +487,6 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "reqps"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 22
-      },
-      "id": 21,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[1m]))",
-          "legendFormat": "5xx ({{http_response_status_code}})",
-          "refId": "A"
-        },
-        {
-          "expr": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"4..\"}[1m]))",
-          "legendFormat": "4xx ({{http_response_status_code}})",
-          "refId": "B"
-        }
-      ],
-      "title": "HTTP Error Rate (4xx & 5xx)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
             "fillOpacity": 10,
             "lineInterpolation": "smooth",
             "lineWidth": 2
@@ -639,14 +498,14 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
-        "y": 30
+        "x": 12,
+        "y": 14
       },
-      "id": 22,
+      "id": 21,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -655,62 +514,12 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.50, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
-          "legendFormat": "p50 {{http_request_method}} {{http_route}}",
-          "refId": "A"
-        },
-        {
           "expr": "histogram_quantile(0.95, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
           "legendFormat": "p95 {{http_request_method}} {{http_route}}",
-          "refId": "B"
-        },
-        {
-          "expr": "histogram_quantile(0.99, sum by (le, http_request_method, http_route) (rate(http_server_request_duration_seconds_bucket{http_route!=\"/api/stream\"}[1m])))",
-          "legendFormat": "p99 {{http_request_method}} {{http_route}}",
-          "refId": "C"
-        }
-      ],
-      "title": "HTTP API Latency by Route (p50 / p95 / p99)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "stepAfter",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 30
-      },
-      "id": 23,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(http_server_active_requests)",
-          "legendFormat": "In-flight HTTP requests",
           "refId": "A"
         }
       ],
-      "title": "Active In-Flight HTTP Requests (Excl. SSE)",
+      "title": "HTTP API Latency by Route (p95)",
       "type": "timeseries"
     },
     {
@@ -719,10 +528,10 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 22
       },
       "id": 300,
-      "title": "Node.js Runtime",
+      "title": "Runtime & Redis",
       "type": "row"
     },
     {
@@ -743,15 +552,15 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
-        "y": 39
+        "y": 23
       },
       "id": 30,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -760,12 +569,12 @@
       },
       "targets": [
         {
-          "expr": "max by (stat) (nodejs_eventloop_delay_seconds)",
+          "expr": "max by (stat) (nodejs_eventloop_delay_seconds{stat=~\"p95|p99\"})",
           "legendFormat": "{{stat}}",
           "refId": "A"
         }
       ],
-      "title": "Event Loop Delay (p50 / p95 / p99 / max)",
+      "title": "Event Loop Delay (p95 / p99)",
       "type": "timeseries"
     },
     {
@@ -776,259 +585,104 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "percentunit"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 39
-      },
-      "id": 31,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max(nodejs_eventloop_utilization_ratio)",
-          "legendFormat": "Event loop utilization",
-          "refId": "A"
-        },
-        {
-          "expr": "sum(rate(process_cpu_time_seconds_total{mode=\"user\"}[1m]))",
-          "legendFormat": "Process CPU (user)",
-          "refId": "B"
-        },
-        {
-          "expr": "sum(rate(process_cpu_time_seconds_total{mode=\"system\"}[1m]))",
-          "legendFormat": "Process CPU (system)",
-          "refId": "C"
-        }
-      ],
-      "title": "Event Loop Utilization & Process CPU",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
+            "fillOpacity": 12,
             "lineInterpolation": "smooth",
             "lineWidth": 2
           },
           "min": 0,
           "unit": "bytes"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Redis Maxmemory"
+            },
+            "properties": [
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [6, 6],
+                  "fill": "dash"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 23
+      },
+      "id": 31,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(process_memory_usage_bytes{type=\"rss\"})",
+          "legendFormat": "Node RSS",
+          "refId": "A"
+        },
+        {
+          "expr": "max(process_memory_usage_bytes{type=\"heap_used\"})",
+          "legendFormat": "Node Heap Used",
+          "refId": "B"
+        },
+        {
+          "expr": "max(redis_memory_used_bytes)",
+          "legendFormat": "Redis Used",
+          "refId": "C"
+        },
+        {
+          "expr": "max(redis_memory_max_bytes)",
+          "legendFormat": "Redis Maxmemory",
+          "refId": "D"
+        }
+      ],
+      "title": "Memory Usage (Node.js & Redis)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2
+          },
+          "min": 0,
+          "unit": "s"
         }
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 47
+        "w": 8,
+        "x": 16,
+        "y": 23
       },
       "id": 32,
       "options": {
         "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max by (type) (process_memory_usage_bytes{type!=\"heap_limit\"})",
-          "legendFormat": "{{type}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Node.js Memory Usage (RSS & V8 Heap)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "s"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 47
-      },
-      "id": 33,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(nodejs_gc_duration_seconds_bucket[1m])))",
-          "legendFormat": "p95 {{kind}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Garbage Collection Pause p95 by Kind",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "ops"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 55
-      },
-      "id": 34,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (kind) (rate(nodejs_gc_duration_seconds_count[1m]))",
-          "legendFormat": "{{kind}} / s",
-          "refId": "A"
-        }
-      ],
-      "title": "Garbage Collection Frequency by Kind",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "stepAfter",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 55
-      },
-      "id": 35,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max(nodejs_active_resources)",
-          "legendFormat": "Active resources",
-          "refId": "A"
-        }
-      ],
-      "title": "Active Node.js Resources (Handles & Requests)",
-      "type": "timeseries"
-    },
-    {
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 63
-      },
-      "id": 400,
-      "title": "Redis",
-      "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "s"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 64
-      },
-      "id": 40,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
+          "calcs": ["lastNotNull"],
+          "displayMode": "list",
           "placement": "bottom"
         },
         "tooltip": {
@@ -1040,238 +694,51 @@
           "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(redis_operation_duration_seconds_bucket[1m])))",
           "legendFormat": "p95 {{operation}}",
           "refId": "A"
-        },
-        {
-          "expr": "histogram_quantile(0.99, sum by (le, operation) (rate(redis_operation_duration_seconds_bucket[1m])))",
-          "legendFormat": "p99 {{operation}}",
-          "refId": "B"
         }
       ],
-      "title": "Redis Operation Latency (p95 / p99)",
+      "title": "Redis Operation Latency (p95)",
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "ops"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 64
-      },
-      "id": 41,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (operation) (rate(redis_operation_duration_seconds_count[1m]))",
-          "legendFormat": "{{operation}} / s",
-          "refId": "A"
-        },
-        {
-          "expr": "sum by (operation) (rate(redis_operation_errors_total[1m]))",
-          "legendFormat": "errors {{operation}} / s",
-          "refId": "B"
-        }
-      ],
-      "title": "Redis Operation Rate & Errors",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "bytes"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 72
-      },
-      "id": 42,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max(redis_memory_used_bytes)",
-          "legendFormat": "Used memory",
-          "refId": "A"
-        },
-        {
-          "expr": "max(redis_memory_max_bytes)",
-          "legendFormat": "Maxmemory limit",
-          "refId": "B"
-        }
-      ],
-      "title": "Redis Memory Used vs Maxmemory",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "stepAfter",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 12,
-        "y": 72
-      },
-      "id": 43,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max(redis_connected_clients)",
-          "legendFormat": "Connected clients",
-          "refId": "A"
-        },
-        {
-          "expr": "min by (client) (redis_connection_ready)",
-          "legendFormat": "Ready ({{client}})",
-          "refId": "B"
-        }
-      ],
-      "title": "Redis Clients & Ready State",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 15,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2
-          },
-          "min": 0,
-          "unit": "short"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 18,
-        "y": 72
-      },
-      "id": 44,
-      "options": {
-        "legend": {
-          "calcs": ["mean", "max", "lastNotNull"],
-          "displayMode": "table",
-          "placement": "bottom"
-        }
-      },
-      "targets": [
-        {
-          "expr": "max(redis_keys)",
-          "legendFormat": "Total keys",
-          "refId": "A"
-        }
-      ],
-      "title": "Redis Key Count",
-      "type": "timeseries"
-    },
-    {
-      "collapsed": false,
+      "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 31
       },
-      "id": 500,
-      "title": "Traces",
-      "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "tempo",
-        "uid": "tempo"
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 24,
-        "x": 0,
-        "y": 81
-      },
-      "id": 50,
-      "options": {
-        "showHeader": true
-      },
-      "targets": [
+      "id": 400,
+      "panels": [
         {
-          "limit": 20,
-          "query": "{ resource.service.name = \"infinite-canvas\" }",
-          "queryType": "traceqlSearch",
-          "refId": "A",
-          "tableType": "traces"
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 32
+          },
+          "id": 40,
+          "options": {
+            "showHeader": true
+          },
+          "targets": [
+            {
+              "limit": 20,
+              "query": "{ resource.service.name = \"infinite-canvas\" }",
+              "queryType": "traceqlSearch",
+              "refId": "A",
+              "tableType": "traces"
+            }
+          ],
+          "title": "Recent Traces (POST /api/pixels & QUERY /api/chunks)",
+          "type": "table"
         }
       ],
-      "title": "Recent Traces (POST /api/pixels & QUERY /api/chunks)",
-      "type": "table"
+      "title": "Traces",
+      "type": "row"
     }
   ],
   "refresh": "5s",
@@ -1283,5 +750,5 @@
   },
   "title": "Infinite Canvas Overview",
   "uid": "infinite-canvas",
-  "version": 2
+  "version": 3
 }
