@@ -32,24 +32,24 @@ npm start
 
 ## Load & Stress Testing
 
-Requires `npm ci && npm run build:shared` once on the host. Runs [scripts/simulate.ts](scripts/simulate.ts) against `TARGET_URL` (`http://localhost:8080` via `make`, `http://127.0.0.1:3000` via `npm run simulate`):
+Requires `npm ci && npm run build:shared` once on the host. Runs [scripts/simulate.ts](scripts/simulate.ts) (multi-worker via `node:worker_threads`, linear ramp-up, machine-parseable JSON output) against `TARGET_URL` (`http://localhost:8080` via `make`, `http://127.0.0.1:3000` via `npm run simulate`), calibrated for the local Docker Compose redline (`app` 512 MB, `caddy` 256 MB, `redis` 512 MB):
 
 ```bash
 make simulate         # mixed traffic: 70% normal painters, 30% cooldown spammers, SSE viewers (15s)
-make simulate-stress  # alias for stress-combined (60s)
-make stress-writes    # 128 unthrottled anonymous writers (Redis Lua + Pub/Sub ceiling)
-make stress-reads     # 128 chunk readers, 36-chunk cold & warm pan storms (auto-seeds 8x8 grid)
-make stress-sse       # 1,500 SSE viewers on hotspot chunk (0,0) + 20 writers (fan-out ceiling)
-make stress-cooldown  # 128 bots sharing 4 cookies (SET NX + PTTL 429 contention flood)
-make stress-combined  # 64 writers + 32 readers + 500 SSE viewers simultaneously
-make stress-chunks    # 128 writers hitting unique fresh chunks (Redis 512 MB RAM pressure)
+make simulate-stress  # alias for stress-combined (300s, 45s ramp)
+make stress-writes    # 256 unthrottled anonymous writers (180s, 30s ramp; Redis Lua + Pub/Sub ceiling)
+make stress-reads     # 192 chunk readers, 36-chunk cold & warm pan storms (180s, 30s ramp)
+make stress-sse       # 1,550 SSE viewers on hotspot chunk (0,0) + 24 writers (180s, 45s ramp)
+make stress-cooldown  # 256 bots sharing 8 cookies (180s, 30s ramp; SET NX + PTTL 429 flood)
+make stress-combined  # 80 writers + 48 spammers + 36 readers + 950 panning SSE viewers (300s, 45s ramp)
+make stress-chunks    # 256 writers allocating full 8 KB chunks capped at 20,000 (~80% Redis 512 MB, 180s)
 ```
 
-Override mode defaults (`DURATION_SEC`, `BOTS`, `READERS`, `VIEWERS`, `RADIUS`, `COOKIES`, `TARGET_URL`, `MODE`):
+Override mode defaults (`DURATION_SEC`, `RAMP_SEC`, `BOTS`, `SPAMMERS`, `READERS`, `VIEWERS`, `RADIUS`, `COOKIES`, `MAX_CHUNKS`, `WORKERS`, `TARGET_URL`, `MODE`):
 
 ```bash
-DURATION_SEC=30 BOTS=64 make stress-writes
-VIEWERS=500 BOTS=10 make stress-sse
+DURATION_SEC=60 RAMP_SEC=10 BOTS=128 make stress-writes
+VIEWERS=800 BOTS=20 make stress-sse
 ```
 
 ## System & Data Flow
