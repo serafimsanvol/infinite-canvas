@@ -35,14 +35,21 @@ npm start
 Requires `npm ci && npm run build:shared` once on the host. Runs [scripts/simulate.ts](scripts/simulate.ts) against `TARGET_URL` (`http://localhost:8080` via `make`, `http://127.0.0.1:3000` via `npm run simulate`):
 
 ```bash
-make simulate         # mixed traffic: 70% normal painters, 30% cooldown spammers, SSE viewers
-make simulate-stress  # unthrottled write stress test + SSE viewers
+make simulate         # mixed traffic: 70% normal painters, 30% cooldown spammers, SSE viewers (15s)
+make simulate-stress  # alias for stress-combined (60s)
+make stress-writes    # 128 unthrottled anonymous writers (Redis Lua + Pub/Sub ceiling)
+make stress-reads     # 128 chunk readers, 36-chunk cold & warm pan storms (auto-seeds 8x8 grid)
+make stress-sse       # 1,500 SSE viewers on hotspot chunk (0,0) + 20 writers (fan-out ceiling)
+make stress-cooldown  # 128 bots sharing 4 cookies (SET NX + PTTL 429 contention flood)
+make stress-combined  # 64 writers + 32 readers + 500 SSE viewers simultaneously
+make stress-chunks    # 128 writers hitting unique fresh chunks (Redis 512 MB RAM pressure)
 ```
 
-Override defaults (`DURATION_SEC=15`, `BOTS=20`, `VIEWERS=5`, `RADIUS=128`, `TARGET_URL`, `MODE`):
+Override mode defaults (`DURATION_SEC`, `BOTS`, `READERS`, `VIEWERS`, `RADIUS`, `COOKIES`, `TARGET_URL`, `MODE`):
 
 ```bash
-TARGET_URL=http://localhost:8080 DURATION_SEC=30 BOTS=50 VIEWERS=10 make simulate-stress
+DURATION_SEC=30 BOTS=64 make stress-writes
+VIEWERS=500 BOTS=10 make stress-sse
 ```
 
 ## System & Data Flow
