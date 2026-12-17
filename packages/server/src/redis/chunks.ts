@@ -6,7 +6,7 @@ import {
 } from '@infinite-canvas/shared';
 import type { Redis, Result } from 'ioredis';
 import { PIXELS_PUBSUB_CHANNEL } from '../constants.ts';
-import { nowEpochMicros, withSpan } from '../otel.ts';
+import { nowEpochMicros, withRedisSpan } from '../otel.ts';
 
 export function chunkKey(cx: number, cy: number): string {
   return `chunk:{${cx}:${cy}}`;
@@ -66,7 +66,8 @@ export async function writePixel(
   const id = chunkId(cx, cy);
   const placedAtUs = nowEpochMicros();
 
-  return withSpan(
+  return withRedisSpan(
+    'pixel.write',
     'redis.pixel.write',
     { 'canvas.chunk_id': id, 'canvas.color': color },
     async (span) => {
@@ -112,7 +113,8 @@ export async function readChunks(
     return [];
   }
 
-  const verValues = await withSpan(
+  const verValues = await withRedisSpan(
+    'chunks.mget_versions',
     'redis.chunks.mget_versions',
     { 'canvas.chunks_requested': coords.length },
     () => redis.mget(...verKeys),
@@ -148,7 +150,8 @@ export async function readChunks(
     return [];
   }
 
-  const buffers = await withSpan(
+  const buffers = await withRedisSpan(
+    'chunks.mget_data',
     'redis.chunks.mget_data',
     { 'canvas.chunks_to_fetch': existing.length },
     () => redis.mgetBuffer(...existingChunkKeys),

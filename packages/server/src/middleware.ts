@@ -2,7 +2,12 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { MAX_JSON_BODY_BYTES } from '@infinite-canvas/shared';
 import type { Logger } from './logger.ts';
-import { isHealthProbeUrl } from './otel.ts';
+import {
+  isHealthProbeUrl,
+  isSseStreamRequest,
+  recordHttpRequestFinished,
+  recordHttpRequestStarted,
+} from './otel.ts';
 
 function formatZodError(err: ZodError): string {
   const issue = err.issues[0];
@@ -33,8 +38,22 @@ export function createRequestLogger(logger: Logger): RequestHandler {
       return;
     }
 
+    const trackActive = !isSseStreamRequest(req.method, req.originalUrl);
+    let activeDone = false;
+    const markActiveDone = (): void => {
+      if (!trackActive || activeDone) {
+        return;
+      }
+      activeDone = true;
+      recordHttpRequestFinished();
+    };
+    if (trackActive) {
+      recordHttpRequestStarted();
+    }
+
     const startNs = process.hrtime.bigint();
     res.on('finish', () => {
+      markActiveDone();
       const durationMs = Number(process.hrtime.bigint() - startNs) / 1e6;
       logger.info(
         {
@@ -46,6 +65,7 @@ export function createRequestLogger(logger: Logger): RequestHandler {
         'HTTP request',
       );
     });
+    res.on('close', markActiveDone);
     next();
   };
 }

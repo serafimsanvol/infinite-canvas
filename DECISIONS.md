@@ -140,11 +140,22 @@ Engineering decisions, trade-offs, and scaling path for **Collaborative Infinite
   - `POST /api/pixels` → `cooldown.claim`, `redis.pixel.write` (with `redis.publish` event), and `cooldown.release` on rollback.
   - `QUERY /api/chunks` → `redis.chunks.mget_versions` and `redis.chunks.mget_data`.
 - **Metrics:**
-  - `canvas_pixels_placed_total` (Counter) — write throughput.
-  - `canvas_cooldown_rejections_total` (Counter) — rate-limit pressure / abuse visibility.
-  - `canvas_active_sse_clients` (UpDownCounter) — live concurrency and memory pressure indicator.
-  - `canvas_broadcast_latency_ms` (Histogram, ms) — end-to-end latency from pixel placement (`performance.timeOrigin + performance.now()` in microseconds carried through Redis Pub/Sub and stripped before SSE emit) to SSE socket flush.
-  - `canvas_viewport_chunks_fetched` (Histogram) — read amplification and cache hit effectiveness (`known` version filtering).
+  - **Canvas domain:**
+    - `canvas_pixels_placed_total` (Counter) — write throughput.
+    - `canvas_cooldown_rejections_total` (Counter) — rate-limit pressure / abuse visibility.
+    - `canvas_active_sse_clients` (UpDownCounter) — live concurrency and memory pressure indicator.
+    - `canvas_broadcast_latency_ms` (Histogram, ms) — end-to-end latency from pixel placement (`performance.timeOrigin + performance.now()` in microseconds carried through Redis Pub/Sub and stripped before SSE emit) to SSE socket flush.
+    - `canvas_viewport_chunks_fetched` (Histogram) — read amplification and cache hit effectiveness (`known` version filtering).
+  - **HTTP RED:**
+    - `http.server.request.duration` (Histogram, s; via `HttpInstrumentation` with `http.route` attached via OTel RPC metadata) — per-route request rate, 4xx/5xx error rate, and p50/p95/p99 latency.
+    - `http_server_active_requests` (UpDownCounter) — active in-flight HTTP requests (excluding health probes and long-lived SSE streams).
+  - **Node.js runtime & process** (collected via stdlib `node:perf_hooks`, `node:v8`, and `process` in [runtime-metrics.ts](packages/server/src/runtime-metrics.ts) with zero extra dependencies):
+    - `nodejs_eventloop_delay` (ObservableGauge, s; `stat=p50|p95|p99|max`) and `nodejs_eventloop_utilization_ratio` (ObservableGauge).
+    - `process_memory_usage` (ObservableGauge, bytes; `type=rss|heap_used|heap_total|external|array_buffers|heap_limit`) and `process_cpu_time` (ObservableCounter, s; `mode=user|system`).
+    - `nodejs_gc_duration` (Histogram, s; `kind=minor|major|incremental|weakcb`) and `nodejs_active_resources` (ObservableGauge).
+  - **Redis client & server health** (app-emitted OTLP, zero sidecar exporters):
+    - `redis_operation_duration` (Histogram, s) and `redis_operation_errors_total` (Counter) labeled by `operation` (`pixel.write`, `chunks.mget_versions`, `chunks.mget_data`, `cooldown.claim`, `cooldown.release`).
+    - `redis_connection_ready` (`client=primary|pubsub`) plus periodic `INFO` gauges (`redis_memory_used`, `redis_memory_max`, `redis_connected_clients`, `redis_keys`) to monitor headroom against the `512mb` `noeviction` cap.
 
 ### Local vs. Production Telemetry Pipeline
 
