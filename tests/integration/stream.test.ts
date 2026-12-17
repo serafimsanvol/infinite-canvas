@@ -99,6 +99,22 @@ describe('/api/stream & Redis Pub/Sub fan-out (integration)', () => {
         cy: 0,
         ver: 1,
       });
+
+      // Burst writes to the same chunk arrive in version order after micro-batching.
+      await Promise.all([paint(261, 0, 1), paint(262, 0, 2), paint(263, 0, 3)]);
+      const burstEvents = [];
+      for (let i = 0; i < 3; i++) {
+        /* oxlint-disable-next-line no-await-in-loop -- read frames sequentially from stream */
+        const frame = await clientA.nextFrame();
+        assert.ok(frame && frame.startsWith('data: '));
+        const parsed = parseSsePixelMessage(frame.slice('data: '.length));
+        assert.ok(parsed);
+        burstEvents.push(parsed);
+      }
+      assert.deepEqual(
+        burstEvents.map((e) => e.ver),
+        [2, 3, 4],
+      );
     } finally {
       await Promise.all([clientA.close(), clientB.close()]);
     }
