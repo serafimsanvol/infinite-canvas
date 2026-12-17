@@ -20,7 +20,10 @@ const [
 
 const logger = createLogger(config.logLevel);
 const redis = createRedisClient(config.redisUrl, logger);
-const sseHub = createSseHub();
+const sseHub = createSseHub({
+  batchMs: config.sseBatchMs,
+  maxBufferBytes: config.sseMaxBufferBytes,
+});
 const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
   sseHub.broadcast(event);
 });

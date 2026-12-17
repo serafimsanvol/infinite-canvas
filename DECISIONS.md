@@ -120,7 +120,8 @@ Engineering decisions, trade-offs, and scaling path for **Collaborative Infinite
 
 **Decision:**
 
-- **Viewport filtering:** Each Node.js process holds one Redis Pub/Sub subscription (`pixels:updates`) and maintains an in-memory inverted index `Map<"cx:cy", Set<SseClient>>`, forwarding pixel frames only to clients whose viewport contains `(cx, cy)`. This avoids Redis `SUBSCRIBE`/`UNSUBSCRIBE` churn on every pan.
+- **Viewport filtering & 100 ms micro-batching:** Each Node.js process holds one Redis Pub/Sub subscription (`pixels:updates`) and maintains an in-memory inverted index `Map<"cx:cy", Set<SseClient>>`, forwarding pixel frames only to clients whose viewport contains `(cx, cy)`. Incoming broadcasts are buffered per chunk and flushed every `SSE_BATCH_MS` (default `100 ms`, `0` disables) as one standard multi-line SSE frame (`data: p1\ndata: p2\n\n`; single-pixel batches remain `data: p1\n\n`), parsed by `parseSsePixelBatch`. Slow consumers exceeding `SSE_MAX_BUFFER_BYTES` (default `64 KB`) are evicted to prevent OOM and reconnect cleanly via `cver` delta sync; keepalives are distributed across 60 time slots to avoid 15 s event-loop spikes.
+- **Sticky stream routing:** Caddy ([ops/Caddyfile](ops/Caddyfile)) discovers `app` replicas via dynamic DNS (`dynamic a`) and applies `lb_policy cookie lb_node` on `/api/stream*` so `PUT /api/stream/:clientId/viewport` routes to the exact Node.js instance holding that SSE stream, while stateless `POST /api/pixels` and `QUERY /api/chunks` load-balance across all replicas (`lb_policy least_conn`).
 - **`QUERY /api/chunks` with JSON + base64:** Uses the HTTP `QUERY` method (safe/idempotent with a structured JSON body for `known` maps, avoiding URL length limits and query-string coercion) and JSON + base64 payloads (+33% pre-gzip over custom binary, compressing well under Caddy gzip with zero custom binary parser).
 - **No `/api/config` endpoint:** Static constants (`PALETTE`, `CHUNK_SIZE`, `MIN_ZOOM`) are shared via `@infinite-canvas/shared`, while runtime `cooldownMs` and `clientId` arrive inside the SSE `init` event and `POST /api/pixels` response—saving one startup round-trip.
 
@@ -132,7 +133,7 @@ Engineering decisions, trade-offs, and scaling path for **Collaborative Infinite
 
 ### OpenTelemetry Instrumentation
 
-**Decision:** Instrument the backend with `@opentelemetry/sdk-node` exporting standard OTLP HTTP (`/v1/traces`, `/v1/metrics`), configured purely via standard `OTEL_*` environment variables ([otel.ts](packages/server/src/otel.ts)). Structured JSON logs (`pino`) inject active `trace_id` and `span_id` automatically ([logger.ts](packages/server/src/logger.ts)).
+**Decision:** Instrument the backend with `@opentelemetry/sdk-node` exporting standard OTLP HTTP (`/v1/traces`, `/v1/metrics`), configured purely via standard `OTEL_*` environment variables (including `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`) with `service.instance.id` set to container hostname for multi-replica metric aggregation ([otel.ts](packages/server/src/otel.ts)). Structured JSON logs (`pino`) inject active `trace_id` and `span_id` automatically ([logger.ts](packages/server/src/logger.ts)).
 
 **Prioritized Signals:**
 
@@ -144,6 +145,7 @@ Engineering decisions, trade-offs, and scaling path for **Collaborative Infinite
     - `canvas_pixels_placed_total` (Counter) — write throughput.
     - `canvas_cooldown_rejections_total` (Counter) — rate-limit pressure / abuse visibility.
     - `canvas_active_sse_clients` (UpDownCounter) — live concurrency and memory pressure indicator.
+    - `canvas_sse_slow_consumer_evictions_total` (Counter) — SSE streams disconnected due to socket backpressure (`writableLength > SSE_MAX_BUFFER_BYTES`).
     - `canvas_broadcast_latency_ms` (Histogram, ms) — end-to-end latency from pixel placement (`performance.timeOrigin + performance.now()` in microseconds carried through Redis Pub/Sub and stripped before SSE emit) to SSE socket flush.
     - `canvas_viewport_chunks_fetched` (Histogram) — read amplification and cache hit effectiveness (`known` version filtering).
   - **HTTP RED:**
@@ -217,12 +219,12 @@ At **50,000 concurrent players** with `COOLDOWN_MS = 5000`:
 
 ### Staged Evolution Architecture
 
-#### Stage 1 — Horizontal App Tier & Backpressure (5k → 25k players)
+#### Stage 1 — Horizontal App Tier & Backpressure (5k → 25k players) — Implemented
 
-- **Stateless API + Horizontal SSE Fleet:** Run multiple Node.js instances (e.g., 6–10 instances at ~5k–8k SSE streams each) behind an L7 load balancer (HAProxy/Envoy/managed LB) with raised `ulimit -n` and kernel socket limits.
-- **Route `PUT /api/stream/:clientId/viewport` cleanly:** Prefix `clientId` with the owning instance ID (or use cookie-based L7 sticky routing) so viewport updates hit the exact instance holding that SSE stream—zero cross-node coordination needed.
-- **SSE micro-batching & slow-consumer protection:** Buffer per-chunk pixel events for `50–100 ms` and flush one batched SSE frame per interval, cutting syscalls and header overhead by 10–50× on hotspots. Monitor `res.write()` return value (`false` / `writableLength` threshold) and disconnect slow consumers so they reconnect cleanly via `cver` delta sync instead of OOMing the node.
-- **OTel sampling:** Switch traces to head/tail sampling (e.g., 1–5% baseline + 100% of errors and slow requests >200 ms) while keeping metrics 100% aggregated.
+- **Stateless API + Horizontal SSE Fleet:** Multiple Node.js instances (`deploy.replicas` in [docker-compose.scale.yml](docker-compose.scale.yml)) behind Caddy with dynamic DNS discovery (`dynamic a`) and raised `ulimit -n`.
+- **Sticky routing for `PUT /api/stream/:clientId/viewport`:** Caddy applies `lb_policy cookie lb_node` on `/api/stream*` so viewport updates hit the exact instance holding that SSE stream—zero cross-node coordination needed—while `POST /api/pixels` and `QUERY /api/chunks` stay `least_conn` balanced.
+- **SSE micro-batching, slow-consumer eviction & smoothed keepalives:** Per-chunk `100 ms` micro-batching (`data: p1\ndata: p2\n\n`) cuts syscalls and DOM events by 10–50× on hotspots; clients exceeding `64 KB` `writableLength` are evicted cleanly and recover via `cver` delta sync; 60-slot keepalives eliminate 15 s event-loop spikes.
+- **OTel sampling & multi-replica identity:** `service.instance.id` prevents Prometheus series collisions across replicas, and scale compose sets `OTEL_TRACES_SAMPLER=parentbased_traceidratio` (`0.01`) + `LOG_LEVEL=warn`.
 
 #### Stage 2 — Redis Vertical Scaling, Read Replicas & Regional Pub/Sub (25k → 50k+ players)
 
@@ -273,12 +275,11 @@ At **50,000 concurrent players** with `COOLDOWN_MS = 5000`:
 
 ## 8. Intentional v1 Shortcuts & Upgrade Paths
 
-| Shortcut in v1                                   | Why Accepted Now                                           | Upgrade Path                                                   |
-| ------------------------------------------------ | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| Cookie-only identity (`player_id`)               | Zero signup friction; supports NAT & multi-bot simulation  | Replace cookie issuance with OAuth/OIDC + edge WAF             |
-| Redis-only storage (`maxmemory 512mb`)           | Zero cache/DB sync complexity; holds ~60k chunks (~1B px)  | Vertical RAM + Read Replicas → Redis Cluster + S3/R2 archival  |
-| 16 colors (`u4` bitfield) & `minZoom = 4`        | Halves RAM/bandwidth; avoids LOD/mipmap pipeline           | Migrate `u4 → u8` chunks; add pre-aggregated overview mipmaps  |
-| Single global Pub/Sub channel (`pixels:updates`) | Zero `SUBSCRIBE`/`UNSUBSCRIBE` churn on pan at single-node | Spatial super-chunk channels (`pixels:region:{rx}:{ry}`)       |
-| Unbatched SSE writes & no slow-consumer drop     | Simple, sub-millisecond delivery at small/medium scale     | 50–100 ms per-chunk micro-batching + `writableLength` eviction |
-| `QUERY /api/chunks` HTTP method                  | Clean idempotent semantics with JSON body (`known` map)    | Alias/fallback to `POST /api/chunks/query` for legacy proxies  |
-| Single-VPS `docker compose` deploy (~1–2 s gap)  | Fits 2 GB VPS cleanly; jittered SSE + `cver` hides gap     | 2+ stateless app replicas behind L7 LB with rolling deploys    |
+| Shortcut in v1                                   | Why Accepted Now                                               | Upgrade Path                                                  |
+| ------------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------- |
+| Cookie-only identity (`player_id`)               | Zero signup friction; supports NAT & multi-bot simulation      | Replace cookie issuance with OAuth/OIDC + edge WAF            |
+| Redis-only storage (`maxmemory 512mb`)           | Zero cache/DB sync complexity; holds ~60k chunks (~1B px)      | Vertical RAM + Read Replicas → Redis Cluster + S3/R2 archival |
+| 16 colors (`u4` bitfield) & `minZoom = 4`        | Halves RAM/bandwidth; avoids LOD/mipmap pipeline               | Migrate `u4 → u8` chunks; add pre-aggregated overview mipmaps |
+| Single global Pub/Sub channel (`pixels:updates`) | Zero `SUBSCRIBE`/`UNSUBSCRIBE` churn on pan at single/few-node | Spatial super-chunk channels (`pixels:region:{rx}:{ry}`)      |
+| `QUERY /api/chunks` HTTP method                  | Clean idempotent semantics with JSON body (`known` map)        | Alias/fallback to `POST /api/chunks/query` for legacy proxies |
+| Single-VPS `docker compose` deploy (~1–2 s gap)  | Fits 2 GB VPS cleanly; jittered SSE + `cver` hides gap         | 2+ stateless app replicas behind L7 LB with rolling deploys   |

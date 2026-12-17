@@ -176,3 +176,22 @@ export function parseSsePixelMessage(data: string): SsePixelEvent | null {
   });
   return parsed.success ? parsed.data : null;
 }
+
+export function parseSsePixelBatch(data: string): SsePixelEvent[] {
+  if (!data.includes('\n')) {
+    const single = parseSsePixelMessage(data);
+    return single ? [single] : [];
+  }
+
+  const events: SsePixelEvent[] = [];
+  for (const line of data.split('\n')) {
+    if (line.length === 0) {
+      continue;
+    }
+    const parsed = parseSsePixelMessage(line);
+    if (parsed) {
+      events.push(parsed);
+    }
+  }
+  return events;
+}

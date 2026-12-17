@@ -3,7 +3,7 @@ import {
   MAX_JSON_BODY_BYTES,
   apiErrorResponseSchema,
   chunksResponseSchema,
-  parseSsePixelMessage,
+  parseSsePixelBatch,
   pixelWriteResponseSchema,
   sseInitEventSchema,
   type ChunkPayload,
@@ -169,8 +169,7 @@ export function openPixelStream(
     if (typeof event.data !== 'string') {
       return;
     }
-    const pixel = parseSsePixelMessage(event.data);
-    if (pixel) {
+    for (const pixel of parseSsePixelBatch(event.data)) {
       handlers.onPixel?.(pixel);
     }
   });

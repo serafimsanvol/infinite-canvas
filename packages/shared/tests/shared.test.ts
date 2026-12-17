@@ -13,6 +13,7 @@ import {
   decodeBase64Chunk,
   getPixelColor,
   int32Schema,
+  parseSsePixelBatch,
   parseSsePixelMessage,
   pixelToChunk,
   pixelWriteResponseSchema,
@@ -154,5 +155,12 @@ describe('coordinate, color, viewport, and wire schemas', () => {
     assert.deepEqual(parseSsePixelMessage('-5,12,7,-1,0,4'), event);
     assert.equal(parseSsePixelMessage('-5,12,16,-1,0,4'), null);
     assert.equal(parseSsePixelMessage('bad'), null);
+
+    assert.deepEqual(parseSsePixelBatch('-5,12,7,-1,0,4'), [event]);
+    assert.deepEqual(parseSsePixelBatch('-5,12,7,-1,0,4\n0,0,1,0,0,1\nbad\n'), [
+      event,
+      { x: 0, y: 0, color: 1, cx: 0, cy: 0, ver: 1 },
+    ]);
+    assert.deepEqual(parseSsePixelBatch('bad'), []);
   });
 });

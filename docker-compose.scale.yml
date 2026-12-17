@@ -1,0 +1,40 @@
+services:
+  redis:
+    command:
+      [
+        'redis-server',
+        '/usr/local/etc/redis/redis.conf',
+        '--maxmemory',
+        '${REDIS_MAXMEMORY:-1536mb}',
+        '--save',
+        '',
+      ]
+    mem_limit: ${REDIS_MEM_LIMIT:-2g}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  app:
+    deploy:
+      replicas: ${APP_REPLICAS:-4}
+    environment:
+      LOG_LEVEL: '${LOG_LEVEL:-warn}'
+      SSE_BATCH_MS: '${SSE_BATCH_MS:-100}'
+      SSE_MAX_BUFFER_BYTES: '${SSE_MAX_BUFFER_BYTES:-65536}'
+      OTEL_TRACES_SAMPLER: '${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}'
+      OTEL_TRACES_SAMPLER_ARG: '${OTEL_TRACES_SAMPLER_ARG:-0.01}'
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  caddy:
+    volumes:
+      - ./ops/Caddyfile.scale:/etc/caddy/Caddyfile:ro
+    mem_limit: ${CADDY_MEM_LIMIT:-2g}
+    ulimits:
+      nofile:
+        soft: 131072
+        hard: 131072

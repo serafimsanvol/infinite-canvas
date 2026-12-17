@@ -15,6 +15,7 @@ export const TEST_REDIS_URL = process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6
 export interface TestHarnessOptions {
   cooldownMs?: number;
   keepaliveMs?: number;
+  batchMs?: number;
   readyPingTimeoutMs?: number;
 }
 
@@ -39,7 +40,10 @@ export async function createTestHarness(options: TestHarnessOptions = {}): Promi
   const redis = createRedisClient(config.redisUrl, logger);
   await redis.flushdb();
 
-  const sseHub = createSseHub({ keepaliveMs: options.keepaliveMs ?? 0 });
+  const sseHub = createSseHub({
+    keepaliveMs: options.keepaliveMs ?? 0,
+    ...(options.batchMs !== undefined ? { batchMs: options.batchMs } : {}),
+  });
   const pubsub = startPixelPubSub(config.redisUrl, logger, (event) => {
     sseHub.broadcast(event);
   });

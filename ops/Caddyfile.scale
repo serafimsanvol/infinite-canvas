@@ -1,0 +1,31 @@
+{
+	servers {
+		protocols h1 h2c
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	handle /api/stream* {
+		reverse_proxy {
+			dynamic a {
+				name app
+				port 3000
+				refresh 5s
+			}
+			lb_policy cookie lb_node
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode gzip
+		reverse_proxy {
+			dynamic a {
+				name app
+				port 3000
+				refresh 5s
+			}
+			lb_policy least_conn
+		}
+	}
+}

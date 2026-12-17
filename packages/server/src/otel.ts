@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import {
   SpanStatusCode,
   context,
@@ -18,7 +19,7 @@ import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+import { ATTR_SERVICE_INSTANCE_ID, ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import type { AppConfig } from './config.ts';
 import {
   startRedisMetrics,
@@ -84,6 +85,7 @@ export function initTelemetry(
   const resource = defaultResource().merge(
     resourceFromAttributes({
       [ATTR_SERVICE_NAME]: config.otelServiceName,
+      [ATTR_SERVICE_INSTANCE_ID]: hostname(),
     }),
   );
 
@@ -150,6 +152,7 @@ interface ServerMetrics {
   pixelsPlaced: Counter;
   cooldownRejections: Counter;
   activeSseClients: UpDownCounter;
+  sseSlowConsumerEvictions: Counter;
   broadcastLatencyMs: Histogram;
   viewportChunksFetched: Histogram;
   activeHttpRequests: UpDownCounter;
@@ -177,6 +180,9 @@ function getServerMetrics(): ServerMetrics {
     }),
     activeSseClients: meter.createUpDownCounter('canvas_active_sse_clients', {
       description: 'Current number of active SSE client connections',
+    }),
+    sseSlowConsumerEvictions: meter.createCounter('canvas_sse_slow_consumer_evictions_total', {
+      description: 'Total SSE clients disconnected due to socket backpressure',
     }),
     broadcastLatencyMs: meter.createHistogram('canvas_broadcast_latency_ms', {
       description: 'Latency from pixel placement to SSE broadcast flush',
@@ -217,6 +223,10 @@ export function recordSseClientDisconnected(count = 1): void {
   if (count > 0) {
     getServerMetrics().activeSseClients.add(-count);
   }
+}
+
+export function recordSseSlowConsumerEvicted(): void {
+  getServerMetrics().sseSlowConsumerEvictions.add(1);
 }
 
 export function recordBroadcastLatencyMs(latencyMs: number): void {

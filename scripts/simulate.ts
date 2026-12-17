@@ -1,4 +1,6 @@
 import { randomInt } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import {
   CHUNK_COORD_MAX,
   CHUNK_COORD_MIN,
@@ -15,6 +17,7 @@ import {
   type PixelWriteRequest,
   type ViewportBounds,
 } from '@infinite-canvas/shared';
+import type { ScaleWorkerConfig, ScaleWorkerStats } from './scale-sse-worker.ts';
 
 type SimulatorMode =
   | 'mixed'
@@ -24,11 +27,13 @@ type SimulatorMode =
   | 'sse'
   | 'cooldown'
   | 'combined'
-  | 'chunks';
+  | 'chunks'
+  | 'scale';
 
 type BotRole = 'normal' | 'spammer' | 'unthrottled';
 type BotPolicy = 'mixed' | 'shared-cookie' | 'anonymous';
-type CoordsStrategy = 'radius' | 'hotspot' | 'unique-chunk';
+type CoordsStrategy = 'radius' | 'hotspot' | 'unique-chunk' | 'scale-mix';
+type ViewerTransport = 'fetch' | 'h2';
 
 interface ModeDefaults {
   readonly durationSec: number;
@@ -50,6 +55,7 @@ interface ModeProfile {
   readonly botPolicy: BotPolicy;
   readonly coords: CoordsStrategy;
   readonly viewer: ViewerOptions;
+  readonly viewerTransport: ViewerTransport;
   readonly strictExit: boolean;
 }
 
@@ -57,6 +63,11 @@ interface SimulatorConfig extends ModeDefaults {
   readonly targetUrl: string;
   readonly mode: SimulatorMode;
   readonly profile: ModeProfile;
+  readonly hotspotPct: number;
+  readonly h2Workers: number;
+  readonly h2StreamsPerSession: number;
+  readonly rampSec: number;
+  readonly panIntervalSec: number;
 }
 
 interface PainterOptions {
@@ -91,6 +102,7 @@ function defineProfile(
     botPolicy: overrides.botPolicy ?? 'anonymous',
     coords: overrides.coords ?? 'radius',
     viewer: overrides.viewer ?? DEFAULT_VIEWER,
+    viewerTransport: overrides.viewerTransport ?? 'fetch',
     strictExit: overrides.strictExit ?? false,
   };
 }
@@ -119,9 +131,20 @@ const MODE_PROFILES: Record<SimulatorMode, ModeProfile> = {
   combined: COMBINED_PROFILE,
   stress: COMBINED_PROFILE,
   chunks: defineProfile({ bots: 128 }, { coords: 'unique-chunk' }),
+  scale: defineProfile(
+    { durationSec: 60, bots: 64, readers: 32, viewers: 10_000 },
+    {
+      coords: 'scale-mix',
+      viewerTransport: 'h2',
+    },
+  ),
 };
 
 const VALID_MODES = Object.keys(MODE_PROFILES);
+const SCALE_SPREAD_HALF_GRID = 8;
+const DEFAULT_HOTSPOT_PCT = 20;
+const DEFAULT_H2_STREAMS_PER_SESSION = 100;
+const DEFAULT_PAN_INTERVAL_SEC = 30;
 const READ_GRID_SIZE = 8;
 const READ_VIEWPORT_SIDE = Math.floor(Math.sqrt(MAX_CHUNKS_PER_REQUEST));
 const SETUP_CONCURRENCY = 16;
@@ -167,8 +190,10 @@ interface SimulatorStats {
   chunkQueries: number;
   chunksReturned: number;
   viewportUpdates: number;
+  viewportNotFound404: number;
   sseActiveCurrent: number;
   sseActivePeak: number;
+  sseFrames: number;
   sseEvents: number;
   writeLatencies: LatencyTracker;
   readLatencies: LatencyTracker;
@@ -178,13 +203,24 @@ function isSimulatorMode(value: string): value is SimulatorMode {
   return Object.hasOwn(MODE_PROFILES, value);
 }
 
-function parseIntEnv(raw: string | undefined, fallback: number, min: number, name: string): number {
+function parseIntEnv(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  name: string,
+  max?: number,
+): number {
   if (!raw || raw.trim().length === 0) {
     return fallback;
   }
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < min) {
-    const expected = min === 0 ? 'non-negative integer' : 'positive integer';
+  if (!Number.isInteger(value) || value < min || (max !== undefined && value > max)) {
+    const expected =
+      max !== undefined
+        ? `integer in [${min}, ${max}]`
+        : min === 0
+          ? 'non-negative integer'
+          : 'positive integer';
     throw new Error(`Invalid ${name}: expected ${expected}, got "${raw}"`);
   }
   return value;
@@ -198,6 +234,10 @@ function loadSimulatorConfig(): SimulatorConfig {
   const profile = MODE_PROFILES[rawMode];
   const { defaults } = profile;
   const targetUrl = (process.env.TARGET_URL ?? 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  const viewers = parseIntEnv(process.env.VIEWERS, defaults.viewers, 0, 'VIEWERS');
+  const defaultWorkers = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 2)));
+  const defaultRampSec = Math.min(20, Math.max(2, Math.ceil(viewers / 2_500)));
+
   return {
     targetUrl,
     mode: rawMode,
@@ -205,9 +245,25 @@ function loadSimulatorConfig(): SimulatorConfig {
     durationSec: parseIntEnv(process.env.DURATION_SEC, defaults.durationSec, 1, 'DURATION_SEC'),
     bots: parseIntEnv(process.env.BOTS, defaults.bots, 0, 'BOTS'),
     readers: parseIntEnv(process.env.READERS, defaults.readers, 0, 'READERS'),
-    viewers: parseIntEnv(process.env.VIEWERS, defaults.viewers, 0, 'VIEWERS'),
+    viewers,
     radius: parseIntEnv(process.env.RADIUS, defaults.radius, 1, 'RADIUS'),
     cookies: parseIntEnv(process.env.COOKIES, defaults.cookies, 1, 'COOKIES'),
+    hotspotPct: parseIntEnv(process.env.HOTSPOT_PCT, DEFAULT_HOTSPOT_PCT, 0, 'HOTSPOT_PCT', 100),
+    h2Workers: parseIntEnv(process.env.H2_WORKERS, defaultWorkers, 1, 'H2_WORKERS', 16),
+    h2StreamsPerSession: parseIntEnv(
+      process.env.H2_STREAMS_PER_SESSION,
+      DEFAULT_H2_STREAMS_PER_SESSION,
+      1,
+      'H2_STREAMS_PER_SESSION',
+      250,
+    ),
+    rampSec: parseIntEnv(process.env.RAMP_SEC, defaultRampSec, 0, 'RAMP_SEC'),
+    panIntervalSec: parseIntEnv(
+      process.env.PAN_INTERVAL_SEC,
+      DEFAULT_PAN_INTERVAL_SEC,
+      0,
+      'PAN_INTERVAL_SEC',
+    ),
   };
 }
 
@@ -228,9 +284,39 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function extractCookiePair(res: Response): string | null {
-  const raw = res.headers.get('set-cookie');
-  return raw ? (raw.split(';')[0] ?? null) : null;
+function extractCookieHeader(res: Response): string | null {
+  const cookies = res.headers.getSetCookie();
+  if (cookies.length === 0) {
+    return null;
+  }
+  const pairs: string[] = [];
+  for (const raw of cookies) {
+    const pair = raw.split(';')[0]?.trim();
+    if (pair) {
+      pairs.push(pair);
+    }
+  }
+  return pairs.length > 0 ? pairs.join('; ') : null;
+}
+
+function mergeCookieHeader(existing: string | null, incoming: string | null): string | null {
+  if (!incoming) {
+    return existing;
+  }
+  if (!existing) {
+    return incoming;
+  }
+  const map = new Map<string, string>();
+  for (const source of [existing, incoming]) {
+    for (const part of source.split(';')) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        map.set(trimmed.slice(0, eq), trimmed);
+      }
+    }
+  }
+  return [...map.values()].join('; ');
 }
 
 function percentile(sorted: readonly number[], p: number): number {
@@ -245,23 +331,37 @@ function postPixel(
   targetUrl: string,
   pixel: PixelWriteRequest,
   cookie: string | null,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<Response> {
   return fetch(`${targetUrl}/api/pixels`, {
     method: 'POST',
     headers: cookie ? { ...JSON_HEADERS, cookie } : JSON_HEADERS,
     body: JSON.stringify(pixel),
-    signal,
+    ...(signal ? { signal } : {}),
   });
 }
 
 function createCoordPicker(
   strategy: CoordsStrategy,
   radius: number,
+  hotspotPct: number,
 ): { pickCoords: () => { x: number; y: number }; uniqueCount: () => number } {
   if (strategy === 'hotspot') {
     return {
       pickCoords: () => ({ x: randomInt(0, CHUNK_SIZE), y: randomInt(0, CHUNK_SIZE) }),
+      uniqueCount: () => 0,
+    };
+  }
+  if (strategy === 'scale-mix') {
+    const spreadMin = -SCALE_SPREAD_HALF_GRID * CHUNK_SIZE;
+    const spreadMax = (SCALE_SPREAD_HALF_GRID + 1) * CHUNK_SIZE;
+    return {
+      pickCoords: () => {
+        if (randomInt(0, 100) < hotspotPct) {
+          return { x: randomInt(0, CHUNK_SIZE), y: randomInt(0, CHUNK_SIZE) };
+        }
+        return { x: randomInt(spreadMin, spreadMax), y: randomInt(spreadMin, spreadMax) };
+      },
       uniqueCount: () => 0,
     };
   }
@@ -408,7 +508,7 @@ async function mintCookies(
   await runPool(count, SETUP_CONCURRENCY, signal, async (idx) => {
     const res = await postPixel(targetUrl, { x: idx, y: 0, color: 1 }, null, signal);
     await res.arrayBuffer();
-    const cookie = extractCookiePair(res);
+    const cookie = extractCookieHeader(res);
     if (cookie) {
       cookies.push(cookie);
     }
@@ -436,16 +536,11 @@ async function runPainterBot(
     const { x, y } = options.pickCoords();
     const startedAt = performance.now();
     try {
-      const res = await postPixel(
-        targetUrl,
-        { x, y, color: randomInt(1, PALETTE_SIZE) },
-        cookie,
-        signal,
-      );
+      const res = await postPixel(targetUrl, { x, y, color: randomInt(1, PALETTE_SIZE) }, cookie);
       stats.writeLatencies.add(performance.now() - startedAt);
 
       if (persistCookie) {
-        cookie = extractCookiePair(res) ?? cookie;
+        cookie = mergeCookieHeader(cookie, extractCookieHeader(res));
       }
 
       if (res.status === 200 || res.status === 429) {
@@ -505,7 +600,6 @@ async function runChunkReader(
         method: 'QUERY',
         headers: JSON_HEADERS,
         body: JSON.stringify(payload),
-        signal,
       });
       stats.readLatencies.add(performance.now() - startedAt);
 
@@ -563,6 +657,9 @@ function startViewportPanner(
         if (vpRes.status === 204) {
           stats.viewportUpdates += 1;
         } else {
+          if (vpRes.status === 404) {
+            stats.viewportNotFound404 += 1;
+          }
           await vpRes.arrayBuffer();
           stats.errors += 1;
         }
@@ -596,7 +693,14 @@ function handleSseFrame(
       stats.errors += 1;
     }
   } else if (frame.startsWith('data: ')) {
-    stats.sseEvents += 1;
+    stats.sseFrames += 1;
+    let count = 0;
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('data: ')) {
+        count += 1;
+      }
+    }
+    stats.sseEvents += count;
   }
 }
 
@@ -634,7 +738,7 @@ async function runSseViewer(
       }
 
       if (options.panAndQuery) {
-        const cookie = extractCookiePair(res);
+        const cookie = extractCookieHeader(res);
         const queryRes = await fetch(`${targetUrl}/api/chunks`, {
           method: 'QUERY',
           headers: JSON_HEADERS,
@@ -697,6 +801,196 @@ async function runSseViewer(
   /* oxlint-enable no-await-in-loop */
 }
 
+function isScaleWorkerStats(value: unknown): value is ScaleWorkerStats {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return (
+    'sseActiveCurrent' in value &&
+    typeof value.sseActiveCurrent === 'number' &&
+    'sseActivePeak' in value &&
+    typeof value.sseActivePeak === 'number' &&
+    'sseFrames' in value &&
+    typeof value.sseFrames === 'number' &&
+    'sseEvents' in value &&
+    typeof value.sseEvents === 'number' &&
+    'viewportUpdates' in value &&
+    typeof value.viewportUpdates === 'number' &&
+    'viewportNotFound404' in value &&
+    typeof value.viewportNotFound404 === 'number' &&
+    'errors' in value &&
+    typeof value.errors === 'number'
+  );
+}
+
+interface WorkerStatsMessage {
+  readonly type: 'progress' | 'done';
+  readonly stats: ScaleWorkerStats;
+}
+
+function isWorkerStatsMessage(value: unknown): value is WorkerStatsMessage {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  if (!('type' in value) || !('stats' in value)) {
+    return false;
+  }
+  return (value.type === 'progress' || value.type === 'done') && isScaleWorkerStats(value.stats);
+}
+
+interface H2PoolSnapshot {
+  sseActiveCurrent: number;
+  sseActivePeak: number;
+  sseFrames: number;
+  sseEvents: number;
+  viewportUpdates: number;
+  viewportNotFound404: number;
+  errors: number;
+}
+
+function sumWorkerSnapshots(snapshots: readonly H2PoolSnapshot[]): H2PoolSnapshot {
+  const total: H2PoolSnapshot = {
+    sseActiveCurrent: 0,
+    sseActivePeak: 0,
+    sseFrames: 0,
+    sseEvents: 0,
+    viewportUpdates: 0,
+    viewportNotFound404: 0,
+    errors: 0,
+  };
+  for (const snap of snapshots) {
+    total.sseActiveCurrent += snap.sseActiveCurrent;
+    total.sseActivePeak += snap.sseActivePeak;
+    total.sseFrames += snap.sseFrames;
+    total.sseEvents += snap.sseEvents;
+    total.viewportUpdates += snap.viewportUpdates;
+    total.viewportNotFound404 += snap.viewportNotFound404;
+    total.errors += snap.errors;
+  }
+  return total;
+}
+
+async function runH2ScaleViewers(
+  config: SimulatorConfig,
+  stats: SimulatorStats,
+  workerSnapshots: H2PoolSnapshot[],
+  signal: AbortSignal,
+): Promise<void> {
+  if (config.viewers <= 0) {
+    return;
+  }
+
+  const workerCount = Math.min(config.h2Workers, config.viewers);
+  const baseViewers = Math.floor(config.viewers / workerCount);
+  const remainder = config.viewers % workerCount;
+  const workerUrl = new URL('./scale-sse-worker.ts', import.meta.url);
+
+  const workers: Worker[] = [];
+  const workerDonePromises: Array<Promise<void>> = [];
+
+  for (let i = 0; i < workerCount; i++) {
+    const viewersForWorker = baseViewers + (i < remainder ? 1 : 0);
+    const snapshot: H2PoolSnapshot = {
+      sseActiveCurrent: 0,
+      sseActivePeak: 0,
+      sseFrames: 0,
+      sseEvents: 0,
+      viewportUpdates: 0,
+      viewportNotFound404: 0,
+      errors: 0,
+    };
+    workerSnapshots.push(snapshot);
+
+    const workerData: ScaleWorkerConfig = {
+      targetUrl: config.targetUrl,
+      viewers: viewersForWorker,
+      streamsPerSession: config.h2StreamsPerSession,
+      rampMs: config.rampSec * 1_000,
+      hotspotPct: config.hotspotPct,
+      spreadHalfGrid: SCALE_SPREAD_HALF_GRID,
+      panIntervalMs: config.panIntervalSec * 1_000,
+    };
+
+    const worker = new Worker(workerUrl, { workerData });
+    workers.push(worker);
+
+    const donePromise = new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      worker.on('message', (msg: unknown) => {
+        if (!isWorkerStatsMessage(msg)) {
+          return;
+        }
+        snapshot.sseActiveCurrent = msg.stats.sseActiveCurrent;
+        snapshot.sseActivePeak = Math.max(snapshot.sseActivePeak, msg.stats.sseActivePeak);
+        snapshot.sseFrames = msg.stats.sseFrames;
+        snapshot.sseEvents = msg.stats.sseEvents;
+        snapshot.viewportUpdates = msg.stats.viewportUpdates;
+        snapshot.viewportNotFound404 = msg.stats.viewportNotFound404;
+        snapshot.errors = msg.stats.errors;
+        if (msg.type === 'done') {
+          finish();
+        }
+      });
+
+      worker.on('error', () => {
+        snapshot.errors += 1;
+        finish();
+      });
+
+      worker.on('exit', () => {
+        finish();
+      });
+    });
+
+    workerDonePromises.push(donePromise);
+  }
+
+  let forceKillTimer: NodeJS.Timeout | null = null;
+  const onAbort = (): void => {
+    for (const worker of workers) {
+      try {
+        /* oxlint-disable-next-line unicorn/require-post-message-target-origin -- node:worker_threads Worker.postMessage has no targetOrigin */
+        worker.postMessage({ type: 'stop' });
+      } catch {
+        // Worker already exited.
+      }
+    }
+    forceKillTimer = setTimeout(() => {
+      for (const worker of workers) {
+        void worker.terminate();
+      }
+    }, 3_000);
+    forceKillTimer.unref();
+  };
+
+  if (signal.aborted) {
+    onAbort();
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  await Promise.allSettled(workerDonePromises);
+  signal.removeEventListener('abort', onAbort);
+  if (forceKillTimer !== null) {
+    clearTimeout(forceKillTimer);
+  }
+
+  const aggregated = sumWorkerSnapshots(workerSnapshots);
+  stats.sseActivePeak = Math.max(stats.sseActivePeak, aggregated.sseActivePeak);
+  stats.sseFrames += aggregated.sseFrames;
+  stats.sseEvents += aggregated.sseEvents;
+  stats.viewportUpdates += aggregated.viewportUpdates;
+  stats.viewportNotFound404 += aggregated.viewportNotFound404;
+  stats.errors += aggregated.errors;
+}
+
 async function main(): Promise<void> {
   const config = loadSimulatorConfig();
   const { profile, targetUrl } = config;
@@ -707,8 +1001,10 @@ async function main(): Promise<void> {
     chunkQueries: 0,
     chunksReturned: 0,
     viewportUpdates: 0,
+    viewportNotFound404: 0,
     sseActiveCurrent: 0,
     sseActivePeak: 0,
+    sseFrames: 0,
     sseEvents: 0,
     writeLatencies: new LatencyTracker(),
     readLatencies: new LatencyTracker(),
@@ -731,7 +1027,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const coordPicker = createCoordPicker(profile.coords, config.radius);
+  const coordPicker = createCoordPicker(profile.coords, config.radius, config.hotspotPct);
   const painterOptions = buildPainterOptions(
     profile.botPolicy,
     config.bots,
@@ -746,23 +1042,49 @@ async function main(): Promise<void> {
       (profile.botPolicy === 'mixed'
         ? ` (normal=${normalCount}, spammer=${config.bots - normalCount})`
         : '') +
-      (profile.botPolicy === 'shared-cookie' ? ` (cookies=${sharedCookies.length})` : ''),
+      (profile.botPolicy === 'shared-cookie' ? ` (cookies=${sharedCookies.length})` : '') +
+      (profile.viewerTransport === 'h2'
+        ? ` (h2c workers=${Math.min(config.h2Workers, Math.max(1, config.viewers))}, ` +
+          `streams/conn=${config.h2StreamsPerSession}, ramp=${config.rampSec}s, ` +
+          `hotspot=${config.hotspotPct}%, panEvery=${config.panIntervalSec}s)`
+        : ''),
   );
 
   const startedAt = performance.now();
   const timeout = setTimeout(stop, config.durationSec * 1_000);
   timeout.unref();
 
+  const h2Snapshots: H2PoolSnapshot[] = [];
+  let progressTimer: NodeJS.Timeout | null = null;
+  if (profile.viewerTransport === 'h2') {
+    progressTimer = setInterval(() => {
+      const elapsed = Math.round((performance.now() - startedAt) / 1_000);
+      const h2 = sumWorkerSnapshots(h2Snapshots);
+      console.log(
+        `[scale ${elapsed}s] sse=${h2.sseActiveCurrent}/${config.viewers} (peak=${h2.sseActivePeak}) ` +
+          `writes=${stats.placed200} reads=${stats.chunkQueries} ` +
+          `pans=${h2.viewportUpdates} pan404=${h2.viewportNotFound404} ` +
+          `sseEvents=${h2.sseEvents} errs=${stats.errors + h2.errors}`,
+      );
+    }, 5_000);
+    progressTimer.unref();
+  }
+
   await Promise.allSettled([
     ...painterOptions.map((opts) => runPainterBot(targetUrl, opts, stats, controller.signal)),
     ...Array.from({ length: config.readers }, () =>
       runChunkReader(targetUrl, stats, controller.signal),
     ),
-    ...Array.from({ length: config.viewers }, () =>
-      runSseViewer(targetUrl, profile.viewer, stats, controller.signal),
-    ),
+    ...(profile.viewerTransport === 'h2'
+      ? [runH2ScaleViewers(config, stats, h2Snapshots, controller.signal)]
+      : Array.from({ length: config.viewers }, () =>
+          runSseViewer(targetUrl, profile.viewer, stats, controller.signal),
+        )),
   ]);
   clearTimeout(timeout);
+  if (progressTimer !== null) {
+    clearInterval(progressTimer);
+  }
 
   const elapsedSec = Math.max(0.001, (performance.now() - startedAt) / 1_000);
   const totalRequests =
@@ -779,7 +1101,9 @@ async function main(): Promise<void> {
     chunkQueries: stats.chunkQueries,
     chunksReturned: stats.chunksReturned,
     viewportUpdates: stats.viewportUpdates,
+    ...(stats.viewportNotFound404 > 0 ? { viewportNotFound404: stats.viewportNotFound404 } : {}),
     ssePeakConnected: stats.sseActivePeak,
+    ...(stats.sseFrames > 0 ? { sseFramesReceived: stats.sseFrames } : {}),
     sseEventsReceived: stats.sseEvents,
     errors: stats.errors,
     ...(uniqueChunksTargeted > 0 ? { uniqueChunksTargeted } : {}),

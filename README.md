@@ -52,6 +52,20 @@ DURATION_SEC=30 BOTS=64 make stress-writes
 VIEWERS=500 BOTS=10 make stress-sse
 ```
 
+### Local Multi-Node Scale Testing (10k / 25k / 50k Users)
+
+Starts 4 Node.js replicas behind Caddy (`h2c` HTTP/2 + sticky `/api/stream*` cookies), 2 GB Redis (`maxmemory 1536mb`), raised `nofile` limits, `LOG_LEVEL=warn`, and 1% OTel trace sampling (assign Docker VM ≥10 GB RAM when pushing to 50k):
+
+```bash
+make run-scale              # start 4-replica scale stack + Grafana (:3001)
+NO_OTEL=1 make run-scale    # start scale stack without otel-lgtm (saves ~1 GB RAM)
+make down-scale             # stop scale stack
+
+make simulate-10k           # 10,000 multiplexed HTTP/2 SSE viewers + writers + readers + pans
+make simulate-25k           # 25,000 multiplexed HTTP/2 SSE viewers
+make simulate-50k           # 50,000 multiplexed HTTP/2 SSE viewers (override HOTSPOT_PCT, APP_REPLICAS, RAMP_SEC)
+```
+
 ## System & Data Flow
 
 ```mermaid

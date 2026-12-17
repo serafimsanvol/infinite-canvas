@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { MAX_JSON_BODY_BYTES, parseSsePixelMessage } from '@infinite-canvas/shared';
+import {
+  MAX_JSON_BODY_BYTES,
+  parseSsePixelBatch,
+  parseSsePixelMessage,
+} from '@infinite-canvas/shared';
 import { SSE_RETRY_MAX_MS, SSE_RETRY_MIN_MS } from '../../packages/server/src/constants.ts';
 import { createTestHarness, openSseClient, type TestHarness } from './helpers.ts';
 
@@ -99,6 +103,21 @@ describe('/api/stream & Redis Pub/Sub fan-out (integration)', () => {
         cy: 0,
         ver: 1,
       });
+
+      // Multiple rapid writes in one chunk coalesce into a single multi-line SSE batch frame.
+      await Promise.all([paint(261, 1, 3), paint(262, 2, 4), paint(263, 3, 5)]);
+      const batchFrame = await clientA.nextFrame();
+      assert.ok(batchFrame && batchFrame.startsWith('data: '));
+      const payload = batchFrame
+        .split('\n')
+        .map((line) => (line.startsWith('data: ') ? line.slice('data: '.length) : ''))
+        .join('\n');
+      const batchEvents = parseSsePixelBatch(payload);
+      assert.equal(batchEvents.length, 3);
+      assert.deepEqual(
+        batchEvents.map((e) => e.x).toSorted((a, b) => a - b),
+        [261, 262, 263],
+      );
     } finally {
       await Promise.all([clientA.close(), clientB.close()]);
     }

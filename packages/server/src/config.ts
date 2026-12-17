@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SSE_BATCH_MS, SSE_MAX_BUFFER_BYTES } from './constants.ts';
 
 const logLevelSchema = z.enum(['debug', 'info', 'warn', 'error']);
 
@@ -14,6 +15,13 @@ const envSchema = z
       .pipe(logLevelSchema)
       .default('info'),
     COOLDOWN_MS: z.coerce.number().int().min(0).max(86_400_000).default(5_000),
+    SSE_BATCH_MS: z.coerce.number().int().min(0).max(5_000).default(SSE_BATCH_MS),
+    SSE_MAX_BUFFER_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_024)
+      .max(16 * 1024 * 1024)
+      .default(SSE_MAX_BUFFER_BYTES),
     COOKIE_SECRET: z.string().optional(),
     REDIS_URL: z.string().default('redis://localhost:6379'),
     OTEL_SERVICE_NAME: z.string().default('infinite-canvas'),
@@ -35,6 +43,8 @@ const envSchema = z
     shutdownTimeoutMs: data.SHUTDOWN_TIMEOUT_MS,
     logLevel: data.LOG_LEVEL,
     cooldownMs: data.COOLDOWN_MS,
+    sseBatchMs: data.SSE_BATCH_MS,
+    sseMaxBufferBytes: data.SSE_MAX_BUFFER_BYTES,
     cookieSecret: data.COOKIE_SECRET ?? 'dev-insecure-cookie-secret-change-me',
     redisUrl: data.REDIS_URL,
     otelServiceName: data.OTEL_SERVICE_NAME,
